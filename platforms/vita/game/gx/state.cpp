@@ -65,8 +65,10 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
 }
 
 void set_render_viewport(const gfx::Viewport& viewport) noexcept {
-    g_gxState.renderViewport = viewport;
-    g_gxState.dirty |= DirtyUniform;
+    if (!(g_gxState.renderViewport == viewport)) {
+        g_gxState.renderViewport = viewport;
+        g_gxState.dirty |= DirtyUniform;  // the fog depends on the range of the depth
+    }
     gfx::set_viewport(viewport);
 }
 

@@ -99,6 +99,11 @@ add_library(vita_aurora OBJECT ${VITA_AURORA_FILES}
 target_link_libraries(vita_aurora PRIVATE vita_game_flags)
 target_include_directories(vita_aurora PRIVATE ${CMAKE_CURRENT_LIST_DIR}/aurora
     ${CMAKE_CURRENT_LIST_DIR}/system/nod ${AURORA}/lib ${VITA_XXHASH_DIR})
+target_compile_definitions(vita_aurora PRIVATE XXH_INLINE_ALL)
+option(VITA_CAPTURE "Write frames to ux0:data/dusklight_vita/frames, for tools/framereplay" OFF)
+if (VITA_CAPTURE)
+    target_compile_definitions(vita_aurora PRIVATE VITA_CAPTURE)
+endif ()
 
 # The hash containers of Abseil are not all in its headers.
 add_library(vita_abseil STATIC ${VITA_ABSEIL_DIR}/absl/container/internal/raw_hash_set.cc

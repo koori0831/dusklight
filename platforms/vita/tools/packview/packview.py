@@ -87,8 +87,19 @@ def rgb565(v):
     return np.stack([expand(v >> 11, 5), expand(v >> 5 & 63, 6), expand(v & 31, 5)], -1).astype(np.int32)
 
 
-def level(kind, raw, palette, width, height):
+def rows(width, height):
+    """Index of each texel of a texture that is not swizzled: a row takes a multiple of eight texels."""
+    return np.arange(width) + np.arange(height)[:, None] * ((width + 7) // 8 * 8)
+
+
+def level(kind, raw, palette, width, height, linear=False):
     """One mip level as RGBA8. Returns the picture and the bytes that it takes."""
+    if linear:
+        return level_at(kind, raw, palette, width, height, rows(width, height), (width + 7) // 8 * 8 * height)
+    return level_at(kind, raw, palette, width, height, None if kind == 0 else morton(width, height), width * height)
+
+
+def level_at(kind, raw, palette, width, height, index, texels):
     if kind == 0:
         w, h = max(1, width // 4), max(1, height // 4)
         blocks = np.frombuffer(raw, "<u2,<u2,<u4", w * h)[morton(w, h)]
@@ -104,25 +115,24 @@ def level(kind, raw, palette, width, height):
                 index = (blocks["f2"] >> 2 * (4 * y + x) & 3)[..., None, None].astype(np.int64)
                 out[y::4, x::4] = np.take_along_axis(colors, np.broadcast_to(index, (h, w, 1, 4)), 2)[:, :, 0]
         return out[:height, :width], w * h * 8
-    index = morton(width, height)
     if kind == 1:
-        packed = np.frombuffer(raw, np.uint8, (width * height + 1) // 2)
-        return palette[packed[index >> 1] >> (index & 1) * 4 & 15], (width * height + 1) // 2
+        packed = np.frombuffer(raw, np.uint8, (texels + 1) // 2)
+        return palette[packed[index >> 1] >> (index & 1) * 4 & 15], (texels + 1) // 2
     if kind == 2:
-        return palette[np.frombuffer(raw, np.uint8, width * height)[index]], width * height
+        return palette[np.frombuffer(raw, np.uint8, texels)[index]], texels
     if kind == 3:
-        return np.repeat(np.frombuffer(raw, np.uint8, width * height)[index][..., None], 4, -1), width * height
+        return np.repeat(np.frombuffer(raw, np.uint8, texels)[index][..., None], 4, -1), texels
     if kind == 4:
-        v = np.frombuffer(raw, np.uint8, width * height * 2).reshape(-1, 2)[index]
-        return v[..., [0, 0, 0, 1]], width * height * 2
+        v = np.frombuffer(raw, np.uint8, texels * 2).reshape(-1, 2)[index]
+        return v[..., [0, 0, 0, 1]], texels * 2
     if kind == 5:
-        v = rgb565(np.frombuffer(raw, "<u2", width * height)[index])
-        return np.concatenate([v, np.full_like(v[..., :1], 255)], -1).astype(np.uint8), width * height * 2
+        v = rgb565(np.frombuffer(raw, "<u2", texels)[index])
+        return np.concatenate([v, np.full_like(v[..., :1], 255)], -1).astype(np.uint8), texels * 2
     if kind == 6:
-        v = np.frombuffer(raw, "<u2", width * height)[index]
+        v = np.frombuffer(raw, "<u2", texels)[index]
         parts = [expand(v >> 10 & 31, 5), expand(v >> 5 & 31, 5), expand(v & 31, 5), expand(v >> 15, 1)]
-        return np.stack(parts, -1), width * height * 2
-    return np.frombuffer(raw, np.uint8, width * height * 4).reshape(-1, 4)[index], width * height * 4
+        return np.stack(parts, -1), texels * 2
+    return np.frombuffer(raw, np.uint8, texels * 4).reshape(-1, 4)[index], texels * 4
 
 
 def native_levels(pack, t):
