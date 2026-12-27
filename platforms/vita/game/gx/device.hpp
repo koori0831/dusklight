@@ -50,6 +50,7 @@ void apply_view() noexcept;
 
 /** Texture memory. The GPU may still read what is released: it is free three frames later. */
 uint8_t* allocate_texture_memory(uint32_t size) noexcept;
+uint32_t used_texture_memory() noexcept;
 void release_texture_memory(uint8_t* memory) noexcept;
 
 /** Memory for the vertices and indices of this frame. Null when there is none left. */

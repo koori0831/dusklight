@@ -21,9 +21,11 @@ void draw(const DrawCall& call) noexcept;
 /** Hands the triangles that wait for more of the same state to the GPU. */
 void flush_draws() noexcept;
 
-/** What was drawn since the last call. */
+/** What was drawn since the last call, and how long that took on this side. */
 struct DrawCounts {
     uint32_t draws = 0, states = 0, batches = 0, vertices = 0;
+    uint32_t stateTime = 0, vertexTime = 0;  // microseconds
+    uint64_t firstDraw = 0;                  // when it began
 };
 DrawCounts take_draw_counts() noexcept;
 

@@ -4,6 +4,7 @@
 #include <array>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 
 #include <xxhash.h>
 
@@ -21,16 +22,28 @@ using namespace aurora::gx;
 
 constexpr aurora::Module Log{"textures"};
 constexpr uint32_t NoLodBias = 31;       // of the GPU's field, in eighths
-constexpr uint32_t KeptFrames = 900;     // of a texture that nobody uses
-constexpr uint32_t AgingPeriod = 128;
+constexpr uint32_t KeptFrames = 900;     // at most, of what nobody uses
+constexpr uint32_t AgingPeriod = 16;
+constexpr uint32_t CheckPeriod = 16;
+
+/** When something was used. What served only a few frames, like the pictures of a movie, goes soon. */
+struct Usage {
+    uint32_t lastFrame = 0, frames = 0;
+
+    void mark() {
+        const uint32_t now = frame_number();
+        frames += now != lastFrame;
+        lastFrame = now;
+    }
+    bool old() const { return frame_number() - lastFrame > std::min(KeptFrames, 8 + 4 * frames); }
+};
 
 /** Texels in the memory of the GPU. */
-struct Texels {
+struct Texels : Usage {
     uint8_t* memory = nullptr;
     SceGxmTexture texture{};
     NativeLayout layout{};
     bool blackTexels = false;
-    uint32_t lastFrame = 0;
 
     Texels() = default;
     Texels(const Texels&) = delete;
@@ -38,9 +51,8 @@ struct Texels {
     ~Texels() { release_texture_memory(memory); }
 };
 
-struct Palette {
+struct Palette : Usage {
     uint8_t* memory = nullptr;
-    uint32_t lastFrame = 0;
 
     Palette() = default;
     Palette(const Palette&) = delete;
@@ -49,23 +61,33 @@ struct Palette {
 };
 
 /** The last result for a texture object of the game. While its version stays, so does the result. */
-struct ObjectEntry {
+struct ObjectEntry : Usage {
     uint32_t version = 0;
     std::shared_ptr<Texels> opaque, transparent;
-    uint32_t lastFrame = 0;
 };
 
-struct PaletteEntry {
+/**
+ * The last result for a place in the memory of the game. The game makes many of its texture objects
+ * anew for every frame. To look at a part of the texels then has to do, with a full look now and then.
+ */
+struct PlaceEntry : Usage {
+    uint64_t sample = 0;
+    uint32_t checked = 0;  // frame of the last full look
+    std::shared_ptr<Texels> texels;
+};
+
+struct PaletteEntry : Usage {
     uint32_t version = 0;
     std::shared_ptr<Palette> palette;
     uint64_t hash = 0;
-    uint32_t lastFrame = 0;
 };
 
 std::unordered_map<uint32_t, ObjectEntry> s_objects;               // by texObjId
+std::unordered_map<uint64_t, PlaceEntry> s_places;                 // by address and shape
 std::unordered_map<uint32_t, PaletteEntry> s_paletteObjects;       // by tlutObjId
 std::unordered_map<uint64_t, std::shared_ptr<Texels>> s_texels;    // by content
 std::unordered_map<uint64_t, std::shared_ptr<Palette>> s_palettes; // by content
+TextureCounts s_counts;
 
 SceGxmTextureFormat gpu_format(NativeFormat format) {
     switch (format) {
@@ -107,6 +129,7 @@ std::shared_ptr<Texels> upload(const TextureSource& source, const PaletteSource&
         Log.error("no memory for a texture of {}x{}", source.width, source.height);
         return nullptr;
     }
+    s_counts.uploads++;
     // In normal memory first: writing single bytes to the video memory is slow.
     const auto bytes = std::make_unique<uint8_t[]>(texels->layout.bytes);
     texels->blackTexels = convert_texture(source, palette, texels->layout, keepTransparency, bytes.get());
@@ -151,8 +174,50 @@ const PaletteEntry* find_palette(const GXTlutObj_& tlut) {
         }
         entry.palette = palette;
     }
-    entry.lastFrame = entry.palette->lastFrame = frame_number();
+    entry.mark();
+    entry.palette->mark();
     return &entry;
+}
+
+/** A hash of up to a kilobyte from all parts of the texels. */
+uint64_t sample_hash(const uint8_t* data, uint32_t bytes) {
+    constexpr uint32_t Pieces = 16, PieceBytes = 64;
+    if (bytes <= Pieces * PieceBytes) {
+        return XXH3_64bits(data, bytes);
+    }
+    std::array<uint8_t, Pieces * PieceBytes> sample;
+    for (uint32_t i = 0; i < Pieces; i++) {
+        std::memcpy(sample.data() + i * PieceBytes, data + uint64_t(bytes - PieceBytes) * i / (Pieces - 1), PieceBytes);
+    }
+    return XXH3_64bits(sample.data(), sample.size());
+}
+
+std::shared_ptr<Texels> find_by_content(const TextureSource& source, uint32_t bytes, const PaletteSource& palette, bool keep) {
+    uint64_t seed = uint64_t(source.width) << 48 | uint64_t(source.height) << 32 | source.format << 16 | source.levels << 1 | uint32_t(keep);
+    if (palette.data != nullptr) {
+        seed ^= XXH3_64bits(palette.data, palette.entries * 2u);
+    }
+    s_counts.hashedBytes += bytes;
+    std::shared_ptr<Texels>& known = s_texels[XXH3_64bits_withSeed(source.data, bytes, seed)];
+    if (known == nullptr) {
+        known = upload(source, palette, keep);
+    }
+    return known;
+}
+
+std::shared_ptr<Texels> find_by_place(const TextureSource& source, uint32_t bytes, bool keep) {
+    const uint32_t shape[] = {uint32_t(reinterpret_cast<uintptr_t>(source.data)), source.width << 16 | source.height,
+                              source.format << 16 | source.levels << 1 | uint32_t(keep)};
+    PlaceEntry& entry = s_places[XXH3_64bits(shape, sizeof shape)];
+    entry.mark();
+    s_counts.samples++;
+    const uint64_t sample = sample_hash(source.data, bytes);
+    if (entry.texels == nullptr || entry.sample != sample || frame_number() - entry.checked >= CheckPeriod) {
+        entry.sample = sample;
+        entry.checked = frame_number();
+        entry.texels = find_by_content(source, bytes, {}, keep);
+    }
+    return entry.texels;
 }
 
 /** The texels of a texture that lies in the memory of the game. */
@@ -168,25 +233,19 @@ std::shared_ptr<Texels> find_texels(const GXTexObj_& object, bool readsAlpha) {
         entry.opaque = entry.transparent = nullptr;
         entry.version = object.texDataVersion;
     }
-    entry.lastFrame = frame_number();
+    entry.mark();
     std::shared_ptr<Texels>& result = keep ? entry.transparent : entry.opaque;
     if (result == nullptr) {
-        PaletteSource palette;
-        uint64_t seed = uint64_t(source.width) << 48 | uint64_t(source.height) << 32 | source.format << 16 | source.levels << 1 | uint32_t(keep);
         if (object.format() == GX_TF_C14X2 && object.tlut < MaxTluts) {
-            const GXTlutObj_& tlut = g_gxState.loadedTluts[object.tlut];
-            palette = palette_source(tlut);
-            seed ^= XXH3_64bits(tlut.data, tlut.numEntries * 2u);
+            result = find_by_content(source, bytes, palette_source(g_gxState.loadedTluts[object.tlut]), keep);
+        } else if (object.texDataVersion > 1) {
+            result = find_by_content(source, bytes, {}, keep);  // the game says that the texels are new
+        } else {
+            result = find_by_place(source, bytes, keep);
         }
-        const uint64_t hash = XXH3_64bits_withSeed(object.data, bytes, seed);
-        std::shared_ptr<Texels>& known = s_texels[hash];
-        if (known == nullptr) {
-            known = upload(source, palette, keep);
-        }
-        result = known;
     }
     if (result != nullptr) {
-        result->lastFrame = frame_number();
+        result->mark();
     }
     return result;
 }
@@ -258,17 +317,23 @@ TextureUse find_texture(uint32_t map, bool readsAlpha) noexcept {
 }
 
 void age_textures() noexcept {
-    const uint32_t frame = frame_number();
-    if (frame % AgingPeriod != 0) {
-        return;
+    if (frame_number() % AgingPeriod == 0) {
+        const auto old = [](const auto& entry) { return entry.old(); };
+        drop(s_objects, old);
+        drop(s_places, old);
+        drop(s_paletteObjects, old);
+        // Those that an entry above still names have to stay.
+        const auto unused = [](const auto& pointer) { return pointer == nullptr || (pointer.use_count() == 1 && pointer->old()); };
+        drop(s_texels, unused);
+        drop(s_palettes, unused);
     }
-    const auto old = [frame](const auto& entry) { return frame - entry.lastFrame > KeptFrames; };
-    drop(s_objects, old);
-    drop(s_paletteObjects, old);
-    // Those that an object still names have to stay: the object does not count its uses of them.
-    const auto unusedPointer = [&](const auto& pointer) { return pointer == nullptr || (pointer.use_count() == 1 && old(*pointer)); };
-    drop(s_texels, unusedPointer);
-    drop(s_palettes, unusedPointer);
+}
+
+TextureCounts take_texture_counts() noexcept {
+    TextureCounts result = std::exchange(s_counts, {});
+    result.objects = uint32_t(s_objects.size());
+    result.textures = uint32_t(s_texels.size());
+    return result;
 }
 
 }  // namespace vita::gx

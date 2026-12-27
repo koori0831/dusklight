@@ -225,6 +225,7 @@ int main() {
         aurora_update();
         if (aurora_begin_frame()) {
             run_frame();
+            vita::gx::add_idle_time(static_cast<uint64_t>((100 - dusk::frameUsagePct) / 100 * dusk::game_clock::kSimPeriod * 1000000));
             aurora_end_frame();
         }
     }

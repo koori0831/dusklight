@@ -20,4 +20,11 @@ TextureUse find_texture(uint32_t map, bool readsAlpha) noexcept;
 /** Drops what was not used for a while. */
 void age_textures() noexcept;
 
+/** What the cache did since the last call, and what it holds. */
+struct TextureCounts {
+    uint32_t samples = 0, uploads = 0, hashedBytes = 0;
+    uint32_t objects = 0, textures = 0;
+};
+TextureCounts take_texture_counts() noexcept;
+
 }  // namespace vita::gx

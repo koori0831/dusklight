@@ -303,6 +303,7 @@ void build_fragment_state(DrawState& state) noexcept {
     }
     if (state.writesColor) {
         k.fog = uint8_t(uint32_t(g_gxState.fog.type) & 7);
+        k.fogCoord = k.fog == 0 ? 0 : state.coordCount < MaxCoords ? 7 : 8;
         k.constantAlpha = hasAlpha && g_gxState.dstAlpha != UINT32_MAX;
     }
 }
@@ -321,6 +322,7 @@ void build_vertex_state(DrawState& state) noexcept {
     k.palette = has(GX_VA_PNMTXIDX) && !state.viewSpace;
     k.coords = state.coordCount;
     k.fog = state.fragment.fog == 0 ? 0 : (uint32_t(g_gxState.fog.type) & 8) != 0 ? 2 : 1;
+    k.fogCoord = state.fragment.fogCoord;
     uint32_t picked = 0;
     for (uint32_t i = 0; i < k.coords; i++) {
         build_coordinate(state, i, picked);

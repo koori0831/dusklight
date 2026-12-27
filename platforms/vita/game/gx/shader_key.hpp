@@ -37,6 +37,7 @@ struct FragmentKey {
     uint8_t projective;     // bit n: coordinate n needs a division
     uint8_t blackTexels;    // bit n: the transparent texels of unit n are black, see TextureInfo
     uint8_t fog;            // GXFogType without the bit for orthographic views
+    uint8_t fogCoord;       // the interpolator of the fog: 7, or 8 if the textures need all others
     uint8_t constantAlpha;  // the alpha to write is a uniform
     uint8_t alphaOp;
     std::array<uint8_t, 2> alphaCompare, alphaClass;  // GXCompare, and 0: reference 0, 1: 255, 2: other
@@ -69,6 +70,7 @@ struct VertexKey {
     uint8_t lights;
     uint8_t coords;
     uint8_t fog;          // 0: none, 1: perspective, 2: orthographic
+    uint8_t fogCoord;     // as in FragmentKey
     std::array<ChannelKey, 4> channel;  // colour 0, colour 1, alpha 0, alpha 1
     std::array<CoordKey, MaxCoords> coord;
 };

@@ -1,5 +1,7 @@
 #include "draw.hpp"
 
+#include <psp2/kernel/processmgr.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -590,7 +592,10 @@ void draw(const DrawCall& call) noexcept {
     if (call.vertexCount == 0 || call.vertexCount > MaxVertices) {
         return;
     }
-    s_counts.draws++;
+    const uint64_t start = sceKernelGetProcessTimeWide();
+    if (s_counts.draws++ == 0) {
+        s_counts.firstDraw = start;
+    }
     const bool wide = is_wide(call.primitive);
     const bool same = g_gxState.dirty == 0 && call.format == s_batch.format && wide == s_batch.wide &&
                       g_gxState.currentPnMtx == s_batch.matrix && scene_number() == s_batch.scene && in_scene() && !view_changed();
@@ -603,19 +608,20 @@ void draw(const DrawCall& call) noexcept {
         s_batch.scene = scene_number();
         g_gxState.dirty = 0;
     }
+    const uint64_t ready = sceKernelGetProcessTimeWide();
+    s_counts.stateTime += uint32_t(ready - start);
     if (!s_batch.visible) {
         return;
     }
     s_counts.vertices += call.vertexCount;
     if (wide) {
         draw_wide(call);
-        return;
-    }
-    if (uint8_t* const memory = add_vertices(call.vertexCount)) {
+    } else if (uint8_t* const memory = add_vertices(call.vertexCount)) {
         s_decoder.decode(call.vertices, call.vertexSize, call.vertexCount, memory);
         add_indices(call, s_batch.vertexCount);
         s_batch.vertexCount += call.vertexCount;
     }
+    s_counts.vertexTime += uint32_t(sceKernelGetProcessTimeWide() - ready);
 }
 
 void flush_draws() noexcept {

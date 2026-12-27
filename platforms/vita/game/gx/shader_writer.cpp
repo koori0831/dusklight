@@ -564,7 +564,7 @@ struct FragmentWriter {
             }
         }
         if (key.fog != 0) {
-            inputs.push_back({"float2", "f", "TEXCOORD8"});
+            inputs.push_back({"float2", "f", "TEXCOORD" + digit(key.fogCoord)});
         }
 
         ShaderText out;
@@ -815,7 +815,7 @@ struct VertexWriter {
         }
         if (key.fog != 0) {
             // a / (b - depth) is a function of w alone, and nearly a line. The limits come per pixel.
-            outputs.push_back({"float2", "f", "TEXCOORD8"});
+            outputs.push_back({"float2", "f", "TEXCOORD" + digit(key.fogCoord)});
             const std::string u = uniforms.add(Uniform::VertexFog, 0, 1) + "[0]";
             body += key.fog == 1 ? "    o.f = float2(" + u + ".x * o.pos.w / (" + u + ".y * o.pos.w + " + u + ".z) - " + u + ".w, 0.0);\n" :
                                    "    o.f = float2(" + u + ".x * (o.pos.z / o.pos.w) + " + u + ".y, 0.0);\n";

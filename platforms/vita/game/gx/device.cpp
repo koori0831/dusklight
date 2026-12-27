@@ -694,6 +694,10 @@ uint8_t* allocate_texture_memory(uint32_t size) noexcept {
     return s_textures.allocate(size);
 }
 
+uint32_t used_texture_memory() noexcept {
+    return s_textures.used();
+}
+
 void release_texture_memory(uint8_t* memory) noexcept {
     if (memory != nullptr) {
         slot().released.push_back(memory);
