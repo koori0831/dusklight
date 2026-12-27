@@ -10,6 +10,11 @@ borealis_detect_version()
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 project(dusklight LANGUAGES C CXX VERSION ${BOREALIS_APP_VERSION})
 
+if (VITA)
+    include(platforms/vita/game/game.cmake)
+    return()
+endif ()
+
 if (APPLE)
     enable_language(OBJC OBJCXX)
 endif ()

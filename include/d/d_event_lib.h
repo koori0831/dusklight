@@ -21,6 +21,8 @@ struct action_class {
     fptr& getExecute() { return execute; }
 };
 
+#undef _C  // <ctype.h> of newlib defines it
+
 class dEvLib_callback_c {
 public:
     dEvLib_callback_c(fopAc_ac_c* param_0) {
