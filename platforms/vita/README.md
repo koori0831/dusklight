@@ -37,7 +37,8 @@ Then put your own disc image into the package, and mods if you like:
 
     platforms/vita/tools/make_package.py dusklight_vita.vpk game.iso my_dusklight.vpk --mod korean.dusk
 
-This package holds the game: keep it to yourself. Or install `dusklight_vita.vpk` as it is, and copy the disc
+Without arguments, for example after a double click on Windows, the tool opens a window that asks for the files.
+It needs Python 3 and nothing else. The new package holds the game: keep it to yourself. Or install `dusklight_vita.vpk` as it is, and copy the disc
 image (`.iso`) to `ux0:data/dusklight_vita` and mods to the folder `mods` there.
 
 The console needs `ur0:data/libshacccg.suprx`, its own shader compiler. New shaders compile in the background:
