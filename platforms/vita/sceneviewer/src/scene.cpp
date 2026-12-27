@@ -194,8 +194,9 @@ void Scene::applySampler(SceGxmTexture& texture, const PackSampler& sampler, uin
     };
     // GXTexFilter: odd values are linear inside a level, 2 to 5 use mip levels, 4 and 5 blend them.
     const auto inside = [](uint8_t filter) { return filter % 2 != 0 ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT; };
-    sceGxmTextureSetUAddrMode(&texture, wrap(sampler.wrapS));
-    sceGxmTextureSetVAddrMode(&texture, wrap(sampler.wrapT));
+    // The setters refuse to mirror a linear texture, but the GPU does it.
+    texture.generic.uaddr_mode = wrap(sampler.wrapS);
+    texture.generic.vaddr_mode = wrap(sampler.wrapT);
     sceGxmTextureSetMinFilter(&texture, inside(sampler.minFilter));
     sceGxmTextureSetMagFilter(&texture, inside(sampler.magFilter));
     sceGxmTextureSetMipmapCount(&texture, sampler.minFilter >= 2 ? mips : 1);

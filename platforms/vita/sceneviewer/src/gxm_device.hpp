@@ -91,6 +91,7 @@ private:
     RenderMode mMode;
     uint32_t mBack = 0, mFront = 0, mFrame = 0;
     uint64_t mFrameStart = 0, mLastSubmit = 0;
+    std::array<std::array<char, 512>, 2 * DisplayBuffers> mTexts{};  // of the frames that wait for the display
 
     volatile unsigned int* mNotifications = nullptr;
     std::array<Pending, NotificationRing> mPending{};

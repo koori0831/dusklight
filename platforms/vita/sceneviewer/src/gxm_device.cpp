@@ -31,7 +31,7 @@ struct DisplayData {
     void* pixels;
     uint32_t width, height, stride;
     bool wait;
-    char text[512];
+    const char* text;  // in Device::mTexts, GXM copies only this structure
 };
 
 void setFrameBuffer(void* pixels, uint32_t width, uint32_t height, uint32_t stride) {
@@ -48,7 +48,7 @@ void setFrameBuffer(void* pixels, uint32_t width, uint32_t height, uint32_t stri
 /** Runs on GXM's display thread, when the GPU has finished the picture. */
 void showPicture(const void* argument) {
     const auto& data = *static_cast<const DisplayData*>(argument);
-    if (data.text[0] != 0) {
+    if (data.text != nullptr) {
         drawText({static_cast<uint32_t*>(data.pixels), data.stride, data.width, data.height}, 8, 8,
                  data.width > 800 ? 2 : 1, data.text);
     }
@@ -252,7 +252,11 @@ void Device::endFrame(const char* text, bool waitForVblank) {
     data.height = mMode.height;
     data.stride = strideOf(mMode.width);
     data.wait = waitForVblank;
-    std::snprintf(data.text, sizeof data.text, "%s", text);
+    if (text[0] != 0) {
+        auto& copy = mTexts[mFrame % mTexts.size()];
+        std::snprintf(copy.data(), copy.size(), "%s", text);
+        data.text = copy.data();
+    }
     check(sceGxmDisplayQueueAddEntry(mSync[mFront], mSync[mBack], &data), "sceGxmDisplayQueueAddEntry");
     mFront = mBack;
     mBack = (mBack + 1) % DisplayBuffers;
