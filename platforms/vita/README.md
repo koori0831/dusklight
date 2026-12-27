@@ -67,6 +67,8 @@ That is enough for translations. Code and textures of mods do not work yet.
 Display lists of static shapes become indexed meshes in GPU memory the first time they are drawn
 (`game/gx/mesh.cpp`). The disc image is read 128 KiB at a time (`game/system/nod.cpp`).
 
+The JPEG hardware decodes the pictures of movies (`game/system/movie.cpp`).
+
 The game moves on by a 30th of a second with every step, so it would play in slow motion when a picture takes
 longer. When it is late it makes one step without a picture between two others (`game/system/pace.cpp`). A file
 with the name `every_picture` in `ux0:data/dusklight_vita` turns that off.
@@ -94,8 +96,7 @@ n-th with the number n in the file `period` there. `tools/framereplay/framerepla
 PC. This works in an emulator without a shader compiler, too. A captured frame holds game data: keep it to
 yourself.
 
-Known gaps: movies stay black, `GXPeekZ` always sees the far end, and the range adjustment of the fog is left
-out.
+Known gaps: `GXPeekZ` always sees the far end, and the range adjustment of the fog is left out.
 
 ## The scene viewer
 

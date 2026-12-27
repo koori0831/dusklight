@@ -32,6 +32,10 @@
 // idk what OS_THREAD_ATTR_DETACH does, and it stops OSThreadJoin()
 // probably the difference doesn't matter since we are using OS threads anyways.
 #define OS_THREAD_ATTR 0
+
+#if TARGET_VITA
+#include "vita/movie.hpp"
+#endif
 #else
 #define OS_THREAD_ATTR OS_THREAD_ATTR_DETACH
 #endif
@@ -2832,11 +2836,17 @@ static void daMP_VideoDecode(daMP_THPReadBuffer* readBuffer) {
     for (i = 0; i < daMP_ActivePlayer.compInfo.numComponents; i++) {
         switch (daMP_ActivePlayer.compInfo.frameComp[i]) {
 		case 0: {
+#if TARGET_VITA
+			daMP_ActivePlayer.videoError = vita::decode_movie_picture(
+			    tile, *tileOffsets, textureSet->ytexture, textureSet->utexture, textureSet->vtexture);
+			if (daMP_ActivePlayer.videoError) {
+#else
 			if ((daMP_ActivePlayer.videoError = THPVideoDecode(
 			        tile,
 			         textureSet->ytexture, textureSet->utexture,
 			         textureSet->vtexture,
 			         daMP_ActivePlayer.thpWork))) {
+#endif
 				if (daMP_First) {
 					daMP_PrepareReady(FALSE);
 					daMP_First = FALSE;

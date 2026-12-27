@@ -130,7 +130,8 @@ add_library(vita_aurora OBJECT ${VITA_AURORA_FILES} ${CMAKE_CURRENT_LIST_DIR}/sy
     ${AURORA}/lib/gx/regs.cpp ${AURORA}/lib/gx/dl.cpp ${AURORA}/lib/gx/attr_fmt.cpp
     ${AURORA}/lib/io.cpp ${AURORA}/lib/time.cpp
     ${CMAKE_CURRENT_LIST_DIR}/system/nod.cpp ${CMAKE_CURRENT_LIST_DIR}/system/log.cpp ${CMAKE_CURRENT_LIST_DIR}/system/sampler.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/system/host.cpp ${VITA_GX_FILES})
+    ${CMAKE_CURRENT_LIST_DIR}/system/host.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/system/movie.cpp ${VITA_GX_FILES})
 target_link_libraries(vita_aurora PRIVATE vita_game_flags)
 target_include_directories(vita_aurora PRIVATE ${CMAKE_CURRENT_LIST_DIR}/aurora
     ${CMAKE_CURRENT_LIST_DIR}/system/nod ${AURORA}/lib ${VITA_XXHASH_DIR})
@@ -166,7 +167,7 @@ target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
     SceShaccCgExt SceShaccCg_stub taihen_stub SceKernelThreadMgr_stub
     # Named by parts of SDL that the game never calls.
     SceAudioIn_stub SceCamera_stub SceCommonDialog_stub SceHid_stub SceIme_stub
-    SceAudio_stub SceCtrl_stub SceDisplay_stub SceGxm_stub SceKernelDmacMgr_stub SceMotion_stub
+    SceAudio_stub SceCtrl_stub SceDisplay_stub SceGxm_stub SceJpeg_stub SceKernelDmacMgr_stub SceMotion_stub
     ScePower_stub SceRtc_stub SceSysmodule_stub SceTouch_stub)
 
 if (VITA_TRAINING)

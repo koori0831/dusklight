@@ -118,7 +118,11 @@ int output_thread(SceSize, void*) {
         } else {
             render(buffer);
         }
-        sceAudioOutOutput(s_port, buffer);  // returns when the buffer before this one has ended
+        if (s_port >= 0) {
+            sceAudioOutOutput(s_port, buffer);  // returns when the buffer before this one has ended
+        } else {
+            sceKernelDelayThread(Grain * 1000000 / SampleRate);
+        }
         index ^= 1;
     }
     return 0;
@@ -137,8 +141,8 @@ void dusk::audio::Initialize() {
 
     s_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, Grain, SampleRate, SCE_AUDIO_OUT_MODE_STEREO);
     if (s_port < 0) {
+        // Movies and parts of the game wait for the sound to go on, so it has to do that in silence.
         DuskLog.error("Could not open the audio output: {:#x}", static_cast<u32>(s_port));
-        return;
     }
     s_running = true;
     s_thread = sceKernelCreateThread("audio output", output_thread, ThreadPriority, ThreadStack, 0,
@@ -151,7 +155,9 @@ void dusk::audio::Reinitialize() {}
 void dusk::audio::Shutdown() {
     if (s_running.exchange(false)) {
         sceKernelWaitThreadEnd(s_thread, nullptr, nullptr);
-        sceAudioOutReleasePort(s_port);
+        if (s_port >= 0) {
+            sceAudioOutReleasePort(s_port);
+        }
     }
 }
 
