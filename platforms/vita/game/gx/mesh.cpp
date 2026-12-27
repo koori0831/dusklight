@@ -101,17 +101,6 @@ void examine(Shape& shape, const ShapeList& list) {
     });
 }
 
-/** The arrays that the game computes are in the byte order of the console, those from the disc are not. */
-bool has_changing_arrays() {
-    for (uint32_t i = GX_VA_POS; i <= GX_VA_TEX7; i++) {
-        const GXAttrType type = g_gxState.vtxDesc[i];
-        if ((type == GX_INDEX8 || type == GX_INDEX16) && g_gxState.arrays[i].le) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /** Gives vertices that are the same byte for byte the same number. */
 class VertexSet {
 public:
@@ -207,9 +196,6 @@ bool same_source(const Mesh::Source& a, const Mesh::Source& b) {
 }  // namespace
 
 Shape* find_shape(const ShapeList& list) noexcept {
-    if (has_changing_arrays()) {
-        return nullptr;
-    }
     const auto [it, isNew] = s_shapes.try_emplace(list.number);
     Shape& shape = it->second;
     if (isNew) {

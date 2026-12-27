@@ -92,6 +92,12 @@ private:
     u32 mVtxArrStride[12]{};
     u32 mVtxArrNum[12]{};
 #endif
+#if TARGET_VITA
+    bool mIsDeformed = false;  // J3DDeformData::deform writes into the arrays themselves every other time
+
+    friend class J3DDeformData;
+    friend class J3DShape;
+#endif
 };
 
 /**

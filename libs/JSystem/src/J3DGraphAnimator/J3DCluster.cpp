@@ -54,6 +54,9 @@ void J3DDeformData::deform(J3DModel* model) {
 void J3DDeformData::deform(J3DVertexBuffer* buffer) {
     J3D_ASSERT_NULLPTR(141, buffer);
 
+#if TARGET_VITA
+    buffer->getVertexData()->mIsDeformed = true;
+#endif
     buffer->swapVtxPosArrayPointer();
     buffer->swapVtxNrmArrayPointer();
 

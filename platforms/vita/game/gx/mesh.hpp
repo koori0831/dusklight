@@ -37,7 +37,7 @@ struct Shape {
     std::vector<Mesh> meshes;  // more than one if materials read different parts of the vertices
 };
 
-/** Null if the list has to be read again every time: with lines or points, or with arrays that the game animates. */
+/** Null if the list has to be read again every time: with lines or points. */
 Shape* find_shape(const ShapeList& list) noexcept;
 
 /** The mesh for the current state. Null if it cannot be had. */

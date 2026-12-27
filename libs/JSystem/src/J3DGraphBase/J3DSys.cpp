@@ -11,6 +11,10 @@
 #include "helpers/gx_helper.h"
 
 #include <tracy/Tracy.hpp>
+
+#if TARGET_VITA
+#include <vita/quick_gx.hpp>
+#endif
 #endif
 
 DUSK_GAME_DATA J3DSys j3dSys;
@@ -238,9 +242,16 @@ void J3DSys::reinitGX() {
     reinitGenMode();
     reinitLighting();
     reinitTransform();
+#if TARGET_VITA
+    vita::reset_textures_and_stages([] { j3dSys.reinitTexture(); }, [] {
+        j3dSys.reinitTevStages();
+        j3dSys.reinitIndStages();
+    });
+#else
     reinitTexture();
     reinitTevStages();
     reinitIndStages();
+#endif
     reinitPixelProc();
     GXFlush();
 }

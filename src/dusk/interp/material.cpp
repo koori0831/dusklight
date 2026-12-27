@@ -63,6 +63,9 @@ Tables& tables() {
 
 template <typename Map, typename Key>
 Frames lookup(const Map& map, Key key) {
+    if (map.empty()) {
+        return {};
+    }
     auto it = map.find(key);
     return it == map.end() ? Frames{} : it->second;
 }
@@ -105,14 +108,22 @@ Frames get_frames(const J3DAnmBase* resource) {
 }
 
 void reset(const J3DFrameCtrl* controller) {
-    tables().controllers.erase(controller);
+    if (auto& stored = tables().controllers; !stored.empty()) {
+        stored.erase(controller);
+    }
 }
 
 void reset(const J3DAnmBase* resource) {
-    tables().resources.erase(resource);
+    if (auto& stored = tables().resources; !stored.empty()) {
+        stored.erase(resource);
+    }
 }
 
 void bind(J3DAnmBase* resource, const J3DFrameCtrl* controller) {
+    if (!is_enabled()) {
+        reset(resource);
+        return;
+    }
     Frames frames = get_frames(controller);
     if (frames.valid && frames.tick == sim_tick_seq() &&
         frames.epoch == game_clock::g_frameTiming.presentationEpoch)
@@ -182,6 +193,9 @@ f32 Frames::read(f32 requested) const {
 }
 
 Update::Update(J3DFrameCtrl& controller) : m_controller(controller), m_before(controller.getFrame()), m_continuous(true) {
+    if (!is_enabled()) {
+        return;
+    }
     m_travel = controller.getRate();
     const f32 next = m_before + m_travel;
     const f32 start = controller.getStart();
@@ -217,12 +231,12 @@ Update::Update(J3DFrameCtrl& controller) : m_controller(controller), m_before(co
 }
 
 Update::~Update() {
-    auto& stored = tables().controllers;
-    Frames frames = get_frames(&m_controller);
     if (!should_capture() || is_presentation_active()) {
         reset(&m_controller);
         return;
     }
+    auto& stored = tables().controllers;
+    Frames frames = get_frames(&m_controller);
     const uint64_t tick = sim_tick_seq();
     const uint64_t epoch = game_clock::g_frameTiming.presentationEpoch;
     const bool same_tick = frames.tick == tick && frames.epoch == epoch && frames.valid;
@@ -243,7 +257,9 @@ Update::~Update() {
 }
 
 Sample::Sample(J3DAnmBase* animation) : m_animation(animation), m_frame(animation->getFrame()) {
-    animation->mFrame = get_frames(animation).read(m_frame);
+    if (is_enabled()) {
+        animation->mFrame = get_frames(animation).read(m_frame);
+    }
 }
 
 Sample::~Sample() {
@@ -251,8 +267,12 @@ Sample::~Sample() {
 }
 
 void sample_texture(const J3DAnmTextureSRTKey* animation, u16 track, J3DTextureSRTInfo* result) {
-    const Frames frames = get_frames(animation);
     const f32 current = animation->getFrame();
+    if (!is_enabled()) {
+        animation->calcTransform(current, track, result);
+        return;
+    }
+    const Frames frames = get_frames(animation);
     const f32 sampled = frames.read(current);
     animation->calcTransform(sampled, track, result);
 

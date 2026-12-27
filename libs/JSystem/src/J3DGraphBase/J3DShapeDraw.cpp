@@ -185,6 +185,8 @@ J3DShapeDraw::J3DShapeDraw(
 #endif
 
 #if TARGET_VITA
+bool J3DShapeDraw::sKeepsVertices = false;
+
 void J3DShapeDraw::setDisplayListSize(u32 size) {
     mDisplayListSize = size;
     mNumber = vita::new_shape_number();  // the caller has changed the list
@@ -192,7 +194,11 @@ void J3DShapeDraw::setDisplayListSize(u32 size) {
 
 void J3DShapeDraw::draw() const {
     ZoneScoped;
-    vita::draw_shape_list(mDisplayList, mDisplayListSize, mNumber);
+    if (sKeepsVertices) {
+        vita::draw_shape_list(mDisplayList, mDisplayListSize, mNumber);
+    } else {
+        GXCallDisplayList(mDisplayList, mDisplayListSize);
+    }
 }
 #else
 void J3DShapeDraw::draw() const {

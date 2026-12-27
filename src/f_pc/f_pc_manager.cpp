@@ -29,6 +29,10 @@
 #include <tracy/Tracy.hpp>
 #endif
 
+#if TARGET_VITA
+#include <vita/pace.hpp>
+#endif
+
 void fpcM_Draw(void* i_proc) {
     fpcDw_Execute((base_process_class*)i_proc);
 }
@@ -77,10 +81,23 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
             }
 #endif
 
+#if TARGET_VITA
+            if (vita::pace::skips_picture()) {
+                // The next step draws, see vita/pace.hpp. Drawing also moves the fader.
+                if (JUTFader* fader = mDoGph_gInf_c::getFader()) {
+                    fader->advance();
+                }
+            } else if (!dusk::game_clock::g_frameTiming.separatePresentation) {
+                vita::pace::begin_picture();
+                cAPIGph_Painter();
+                vita::pace::end_picture();
+            }
+#else
             // The main loop manages painting when simulation and presentation are separated.
             IF_DUSK_BLOCK(!dusk::game_clock::g_frameTiming.separatePresentation)
             cAPIGph_Painter();
             IF_DUSK_BLOCK_END
+#endif
 
             if (!dPa_control_c::isStatus(1)) {
                 fpcDt_Handler();

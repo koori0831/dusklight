@@ -4,20 +4,42 @@
 #include <gx.h>
 #include <gd.h>
 
+#if TARGET_VITA
+#include <cstring>
+#endif
+
 inline void J3DGDWrite_u8(u8 data) {
     __GDWrite(data);
 }
 
+#if TARGET_VITA
+// The processor writes a whole number at any address.
+template <typename T>
+inline void J3DGDWriteWhole(T data) {
+    u8* place = __GDCurrentDL->ptr;
+    std::memcpy(place, &data, sizeof(T));
+    __GDCurrentDL->ptr = place + sizeof(T);
+}
+#endif
+
 inline void J3DGDWrite_u16(u16 data) {
+#if TARGET_VITA
+    J3DGDWriteWhole(__builtin_bswap16(data));
+#else
     __GDWrite((u8)((data >> 8)));
     __GDWrite((u8)((data >> 0) & 0xFF));
+#endif
 }
 
 inline void J3DGDWrite_u32(u32 data) {
+#if TARGET_VITA
+    J3DGDWriteWhole(__builtin_bswap32(data));
+#else
     __GDWrite((u8)((data >> 24) & 0xFF));
     __GDWrite((u8)((data >> 16) & 0xFF));
     __GDWrite((u8)((data >> 8) & 0xFF));
     __GDWrite((u8)((data >> 0) & 0xFF));
+#endif
 }
 
 inline void J3DGDWrite_f32(f32 data) {

@@ -36,6 +36,7 @@
 
 #include <aurora/aurora.h>
 #include <aurora/dvd.h>
+#include <vita/pace.hpp>
 #include <vita/profile.hpp>
 
 #include <psp2/io/dirent.h>
@@ -142,6 +143,16 @@ void run_tick(float seconds) {
     fapGm_Execute();
     mDoAud_Execute();
     dusk::game_clock::commit_sim_tick();
+    vita::pace::count_step();
+}
+
+/** For a game that is late: a step without a picture, before one that has it. */
+void catch_up() {
+    dusk::game_clock::advance();
+    dusk::interp::begin_frame(0.0f);
+    vita::pace::begin_step_without_picture();
+    run_tick(dusk::game_clock::kSimPeriod);
+    vita::pace::end_step_without_picture();
 }
 
 void draw_between_ticks(bool interpolating) {
@@ -155,6 +166,10 @@ void run_frame() {
     VIWaitForRetrace();
     mDoGph_gInf_c::updateRenderSize();
 
+    // A pending capture of the screen has to be painted before the next tick.
+    if (!dusk::game_clock::g_frameTiming.separatePresentation && vita::pace::is_late() && !dMw_isCapturePending()) {
+        catch_up();
+    }
     const auto timing = dusk::game_clock::advance();
     if (!timing.separatePresentation) {
         dusk::interp::begin_frame(0.0f);
@@ -164,7 +179,6 @@ void run_frame() {
     if (timing.numSimTicks > 0) {
         dusk::interp::begin_frame(0.0f);
     }
-    // A pending capture of the screen has to be painted before the next tick.
     for (int i = 0; i < timing.numSimTicks && !dMw_isCapturePending(); i++) {
         if (timing.interpolating) {
             dusk::interp::begin_sim_tick();
@@ -226,13 +240,14 @@ int game_thread(SceSize, void*) {
 
     create_game();
     vita::tour::load();
+    vita::pace::load();
     DuskLog.info("The game starts");
     dusk::game_clock::initialize();
     while (dusk::IsRunning) {
         aurora_update();
         if (aurora_begin_frame()) {
             run_frame();
-            vita::gx::add_idle_time(static_cast<uint64_t>((100 - dusk::frameUsagePct) / 100 * dusk::game_clock::kSimPeriod * 1000000));
+            vita::gx::add_idle_time(vita::pace::take_idle_time());
             aurora_end_frame();
             vita::profile::count_frame();
         }

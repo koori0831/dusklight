@@ -11,6 +11,7 @@
 #include <psp2/power.h>
 
 #include <algorithm>
+#include <chrono>
 
 #include "../../../../extern/aurora/lib/dolphin/vi/vi_internal.hpp"
 #include "../../../../extern/aurora/lib/time_internal.hpp"
@@ -44,9 +45,15 @@ void measure_frame() {
     last = now;
 }
 
+/** The steady clock of the library finds the data of its thread first, which takes longer than to read the time. */
+aurora::time::native_clock::time_point read_clock() noexcept {
+    return aurora::time::native_clock::time_point(std::chrono::microseconds(sceKernelGetProcessTimeWide()));
+}
+
 }  // namespace
 
 void vita::start_host() {
+    aurora::time::internal::set_now_function(read_clock);
     scePowerSetArmClockFrequency(ArmClock);
     scePowerSetBusClockFrequency(BusClock);
     scePowerSetGpuClockFrequency(GpuClock);

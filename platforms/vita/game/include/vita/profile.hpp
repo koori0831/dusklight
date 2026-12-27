@@ -39,5 +39,10 @@ void count_disc_read(uint32_t bytes, uint32_t microseconds) noexcept;
 #define VITA_ZONE(text)                                   \
     static ::vita::profile::Site vitaZoneSite{text};      \
     const ::vita::profile::Zone vitaZone { vitaZoneSite }
+// There are hundreds of these in a frame, so asking for the time takes a good part of a millisecond.
+#if VITA_PROCESS_TIMES
 #define VITA_PROCESS_ZONE(number, draws) \
     const ::vita::profile::Zone vitaZone { ::vita::profile::process_site(number, draws) }
+#else
+#define VITA_PROCESS_ZONE(number, draws)
+#endif

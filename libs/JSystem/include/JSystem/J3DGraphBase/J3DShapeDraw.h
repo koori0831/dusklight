@@ -23,6 +23,9 @@ public:
     u8* getDisplayList() const { return (u8*)mDisplayList; }
     u32 getDisplayListSize() const { return mDisplayListSize; }
 #if TARGET_VITA
+    /** Whether the arrays that the next draws read stay as they are for as long as the model exists. */
+    static bool sKeepsVertices;
+
     void setDisplayListSize(u32 size);
 #else
     void setDisplayListSize(u32 size) { mDisplayListSize = size; }

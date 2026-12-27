@@ -2,6 +2,7 @@
 
 #include "JSystem/JFramework/JFWDisplay.h"
 #if TARGET_VITA
+#include <vita/pace.hpp>
 #include <vita/profile.hpp>
 #endif
 #include "JSystem/J2DGraph/J2DOrthoGraph.h"
@@ -400,6 +401,8 @@ static void waitForTick(u32 p1, u16 p2) {
     ZoneScopedC(tracy::Color::DimGray);
 #if TARGET_VITA
     VITA_ZONE("idle");
+    vita::pace::wait_for_step();
+    return;
 #endif
 #endif
 

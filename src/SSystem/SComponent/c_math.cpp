@@ -10,7 +10,16 @@
 #include "dusk/logging.h"
 
 s16 cM_rad2s(f32 rad) {
+#if TARGET_VITA
+    // What fmod does here, which is slow. More than some turns are rare.
+    f64 angle = rad;
+    if (std::fabs(rad) >= static_cast<f32>(2 * M_PI)) {
+        angle = std::fabs(rad) < 0x10000 ? rad - static_cast<s32>(rad * (0.5 / M_PI)) * (2 * M_PI) : std::fmod(rad, 2 * M_PI);
+    }
+    s32 s = angle * (0x8000 / M_PI);
+#else
     s32 s = (std::fmod(rad, 2 * M_PI) * (0x8000 / M_PI));
+#endif
     if (s < -0x8000) {
         s += 0x10000;
     } else if (s > 0x7FFF) {

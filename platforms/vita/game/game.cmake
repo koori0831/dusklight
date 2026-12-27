@@ -44,6 +44,11 @@ target_include_directories(vita_game_flags INTERFACE
     ${VITA_JSON_DIR}/single_include
     ${VITA_TRACY_DIR}/public)
 
+option(VITA_PROCESS_TIMES "Tell the log the time that each kind of process of the game takes" OFF)
+if (VITA_PROCESS_TIMES)
+    target_compile_definitions(vita_game_flags INTERFACE VITA_PROCESS_TIMES=1)
+endif ()
+
 foreach (library IN LISTS JSYSTEM_LIBRARIES)
     target_link_libraries(${library} PRIVATE vita_game_flags)
 endforeach ()
@@ -75,7 +80,7 @@ foreach (name IN ITEMS batch offset_ptr string cast)
     list(APPEND VITA_DUSK_FILES src/helpers/${name}.cpp)
 endforeach ()
 set(VITA_SYSTEM_FILES)
-foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pad profile tour)
+foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pace pad profile tour)
     list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/${name}.cpp)
 endforeach ()
 add_library(vita_dusk OBJECT ${VITA_DUSK_FILES} ${VITA_SYSTEM_FILES}
@@ -94,7 +99,10 @@ file(GLOB VITA_AURORA_FILES CONFIGURE_DEPENDS
     ${AURORA}/lib/dolphin/dvd/*.cpp ${AURORA}/lib/card/*.cpp ${AURORA}/lib/dolphin/card.cpp)
 file(GLOB VITA_GX_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/gx/*.cpp)
 list(REMOVE_ITEM VITA_AURORA_FILES ${AURORA}/lib/dolphin/gx/GXCpu2Efb.cpp)
-add_library(vita_aurora OBJECT ${VITA_AURORA_FILES}
+# system/matrix.c has these functions for the NEON unit.
+set_source_files_properties(${AURORA}/lib/dolphin/mtx/mtx.c PROPERTIES COMPILE_DEFINITIONS
+    "C_MTXCopy=aurora_MTXCopy;C_MTXConcat=aurora_MTXConcat;C_MTXConcatArray=aurora_MTXConcatArray")
+add_library(vita_aurora OBJECT ${VITA_AURORA_FILES} ${CMAKE_CURRENT_LIST_DIR}/system/matrix.c
     ${AURORA}/lib/gx/regs.cpp ${AURORA}/lib/gx/dl.cpp ${AURORA}/lib/gx/attr_fmt.cpp
     ${AURORA}/lib/io.cpp ${AURORA}/lib/time.cpp
     ${CMAKE_CURRENT_LIST_DIR}/system/nod.cpp ${CMAKE_CURRENT_LIST_DIR}/system/log.cpp ${CMAKE_CURRENT_LIST_DIR}/system/sampler.cpp
@@ -106,6 +114,10 @@ target_compile_definitions(vita_aurora PRIVATE XXH_INLINE_ALL)
 option(VITA_SAMPLER "Write profile.bin to ux0:data/dusklight_vita, for tools/profile.py" OFF)
 if (VITA_SAMPLER)
     target_compile_definitions(vita_aurora PRIVATE VITA_SAMPLER)
+endif ()
+option(VITA_DRY_RUN "Draw nothing, but do all work of the processor for it. To measure in an emulator" OFF)
+if (VITA_DRY_RUN)
+    set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/gx/draw.cpp PROPERTIES COMPILE_DEFINITIONS VITA_DRY_RUN)
 endif ()
 option(VITA_CAPTURE "Write frames to ux0:data/dusklight_vita/frames, for tools/framereplay" OFF)
 if (VITA_CAPTURE)

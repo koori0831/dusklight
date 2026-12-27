@@ -51,6 +51,10 @@ Cross is A, Square B, Circle X, Triangle Y, SELECT Z, and START, L and R are wha
 Display lists of static shapes become indexed meshes in GPU memory the first time they are drawn
 (`game/gx/mesh.cpp`). The disc image is read 128 KiB at a time (`game/system/nod.cpp`).
 
+The game moves on by a 30th of a second with every step, so it would play in slow motion when a picture takes
+longer. When it is late it makes one step without a picture between two others (`game/system/pace.cpp`). A file
+with the name `every_picture` in `ux0:data/dusklight_vita` turns that off.
+
 ### What it reports
 
 `ux0:data/dusklight_vita/dusklight.log` tells what happened. Every 300 frames it adds the time of a frame on
@@ -58,11 +62,14 @@ both cores and the GPU, the parts of the game that took the most, and how many d
 there were. A file with the name `verbose` next to it adds the reports of the game itself.
 
 A file `tour.txt` makes the game visit places by itself, to compare two builds at the same spots.
-`game/system/tour.cpp` describes the format.
+`game/system/tour.cpp` describes the format. It can also make a fast console, or an emulator, slower.
 
 A build with `-DVITA_SAMPLER=ON` looks at the game and the drawing thread every 4 ms and writes where they are
 to `profile.bin`. `tools/profile.py` turns it into a list of functions, with the ELF file of the same
 build. If the game ends with the first samples, the next start leaves the threads alone.
+
+`-DVITA_PROCESS_TIMES=ON` adds the time of each kind of process to the log. `-DVITA_DRY_RUN=ON` draws nothing, but
+does all the work of the processor for it: an emulator without a shader compiler skips most of that otherwise.
 
 With `-DVITA_CAPTURE=ON` the game writes every 300th frame to `ux0:data/dusklight_vita/frames`, or every
 n-th with the number n in the file `period` there. `tools/framereplay/framereplay.py` draws such a file on a

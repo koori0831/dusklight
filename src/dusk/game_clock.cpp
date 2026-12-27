@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <chrono>
 
+#if TARGET_VITA
+#include <vita/pace.hpp>
+#endif
+
 namespace dusk::game_clock {
 
 using native_clock = aurora::time::native_clock;
@@ -32,7 +36,11 @@ constexpr int kMaxSimTicksPerFrame = static_cast<int>(aurora::time::kMaximumTime
 
 float ui_dt() {
     if (s_simTickActive) {
+#if TARGET_VITA
+        return kSimPeriod * vita::pace::steps_to_draw();
+#else
         return kSimPeriod;
+#endif
     }
 
     const float maximumDt = kUiMaximumDt * aurora::time::scale();

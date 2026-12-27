@@ -4,8 +4,12 @@
  */
 #include "command_reader.hpp"
 
+#include <arm_neon.h>
 #include <dolphin/gd/GDGeometry.h>
 #include <dolphin/gx/GXAurora.h>
+
+#include <bit>
+#include <cstring>
 
 #include "draw.hpp"
 #include "drawing_thread.hpp"
@@ -247,6 +251,76 @@ void readAurora(ByteReader& reader) noexcept {
     }
 }
 
+/** Display lists are filled up with these. */
+const uint8_t* skip_nops(const uint8_t* at, const uint8_t* end) noexcept {
+    for (uint32_t four = 0; end - at >= 4; at += 4) {
+        std::memcpy(&four, at, sizeof four);
+        if (four != 0) {
+            break;
+        }
+    }
+    while (at < end && *at == GX_NOP) {
+        at++;
+    }
+    return at;
+}
+
+/**
+ * Skips the commands that change nothing: every material sets all registers of its color stages, and most
+ * of them have that value already. Returns where something else begins.
+ */
+const uint8_t* skip_known(const uint8_t* at, const uint8_t* end) noexcept {
+    const uint32_t* const known = g_gxState.bpRegCache.data();
+    if (known[0xFE] != 0xFFFFFF) {
+        return at;  // the next write counts only in part
+    }
+    while (end - at >= 5 && *at == GX_LOAD_BP_REG) {
+        uint32_t value;
+        std::memcpy(&value, at + 1, sizeof value);
+        value = std::byteswap(value);
+        const uint32_t name = value >> 24;
+        // A copy of the frame, the load of a palette and the end of the drawing are more than a value.
+        if (known[name] != value || !g_gxState.bpRegValid.test(name) || name == 0x52 || name == 0x65 || name == GX_BP_REG_DRAWDONE) {
+            break;
+        }
+        at += 5;
+    }
+    return at;
+}
+
+/** Four floats of the stream, which are big-endian. Returns the bits that they change. */
+uint32x4_t load_row(float* to, uint8x16_t bytes) noexcept {
+    const uint32x4_t row = vreinterpretq_u32_u8(vrev32q_u8(bytes));
+    const uint32x4_t changes = veorq_u32(row, vreinterpretq_u32_f32(vld1q_f32(to)));
+    vst1q_f32(to, vreinterpretq_f32_u32(row));
+    return changes;
+}
+
+/** Loads what the game loads most: whole matrices for positions, normals and textures. False if it is something else. */
+bool load_matrix(uint32_t address, const uint8_t* data, uint32_t words) noexcept {
+    uint32x4_t changes;
+    if (words == 12 && address < 0xF0 && address % 12 == 0) {
+        float* const to = address < 0x78 ? &g_gxState.pnMtx[address / 12].pos.m0[0] : &g_gxState.texMtxs[(address - 0x78) / 12].m0[0];
+        changes = load_row(to, vld1q_u8(data));
+        changes = vorrq_u32(changes, load_row(to + 4, vld1q_u8(data + 16)));
+        changes = vorrq_u32(changes, load_row(to + 8, vld1q_u8(data + 32)));
+    } else if (words == 9 && address >= 0x400 && address < 0x45A && (address - 0x400) % 9 == 0) {
+        // Three floats to a row, of which the fourth is not used
+        float* const to = &g_gxState.pnMtx[(address - 0x400) / 9].nrm.m0[0];
+        const uint8x16_t unused = vdupq_n_u8(0), last = vld1q_u8(data + 20);
+        changes = load_row(to, vextq_u8(vextq_u8(unused, vld1q_u8(data), 12), unused, 4));
+        changes = vorrq_u32(changes, load_row(to + 4, vextq_u8(vextq_u8(unused, vld1q_u8(data + 12), 12), unused, 4)));
+        changes = vorrq_u32(changes, load_row(to + 8, vextq_u8(last, unused, 4)));
+    } else {
+        return false;
+    }
+    const uint32x2_t any = vorr_u32(vget_low_u32(changes), vget_high_u32(changes));
+    if ((vget_lane_u32(any, 0) | vget_lane_u32(any, 1)) != 0) {
+        g_gxState.dirty |= DirtyUniform;
+    }
+    return true;
+}
+
 }  // namespace
 
 uint32_t vertex_size(GXVtxFmt format) noexcept {
@@ -279,7 +353,11 @@ uint32_t vertex_size(GXVtxFmt format) noexcept {
 
 ReadResult read_commands(const uint8_t* data, uint32_t size) noexcept {
     ByteReader reader{data, size};
-    while (!reader.empty()) {
+    for (;;) {
+        reader.skip(size_t(skip_known(data + reader.offset(), data + size) - (data + reader.offset())));
+        if (reader.empty()) {
+            break;
+        }
         const uint8_t command = reader.read<uint8_t>();
         const uint8_t opcode = command & GX_OPCODE_MASK;
         if (command >= 0x80) {
@@ -289,6 +367,7 @@ ReadResult read_commands(const uint8_t* data, uint32_t size) noexcept {
         }
         switch (opcode) {
         case GX_NOP:
+            reader.skip(size_t(skip_nops(data + reader.offset(), data + size) - (data + reader.offset())));
             break;
         case GX_LOAD_BP_REG & GX_OPCODE_MASK: {
             const uint32_t value = reader.read<uint32_t>();
@@ -305,7 +384,11 @@ ReadResult read_commands(const uint8_t* data, uint32_t size) noexcept {
         }
         case GX_LOAD_XF_REG: {
             const uint32_t header = reader.read<uint32_t>();
-            fifo::handle_xf(uint16_t(header), reader.take(((header >> 16) + 1) * 4));
+            const uint32_t words = (header >> 16) + 1;
+            const auto data = reader.take(words * 4);
+            if (!load_matrix(uint16_t(header), data.data(), words)) {
+                fifo::handle_xf(uint16_t(header), data);
+            }
             break;
         }
         case GX_LOAD_INDX_A:

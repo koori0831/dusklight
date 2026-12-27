@@ -11,6 +11,10 @@
 #include "d/d_camera.h"
 #include "f_op/f_op_camera_mng.h"
 
+#if TARGET_VITA
+#include <vita/quick_gx.hpp>
+#endif
+
 #if TARGET_PC
 #include "dusk/dvd_asset.hpp"
 #include "dusk/interp/frame_interpolation.h"
@@ -616,6 +620,7 @@ static MtxP get_model_mtx(Mtx modelMtx, Mtx storage) {
     return storage;
 }
 
+#if !TARGET_VITA
 static void transform_positions(
     const batch::LeafTemplate& tpl, const Vec* posArray, const Mtx mtx, Vec* xfPos) {
     for (u32 i = 0; i < tpl.posRefCount; i++) {
@@ -623,6 +628,7 @@ static void transform_positions(
         MTXMultVec(mtx, &posArray[idx], &xfPos[idx]);
     }
 }
+#endif
 
 static void split_batch(u32& emitted, u32 vtxCount) {
     if (emitted + vtxCount > 0xFFFF) {
@@ -693,6 +699,7 @@ static GXColor blade_amb_color(const dGrass_data_c* blade, const dKy_tevstr_c* t
     return amb;
 }
 
+#if !TARGET_VITA
 static void blade_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos,
                              const GXColor* colors, GXColor amb) {
     for (u32 i = 0; i < tpl.vtxCount; i++) {
@@ -704,6 +711,7 @@ static void blade_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos,
         GXTexCoord1x8(v.tex);
     }
 }
+#endif
 
 void dGrass_packet_c::draw() {
     ZoneScoped;
@@ -772,7 +780,11 @@ void dGrass_packet_c::draw() {
     }
 #endif
 
+#if TARGET_VITA
+    static vita::PlacedLeaf placed;
+#else
     static Vec xfPos[256];
+#endif
     Mtx identity;
     PSMTXIdentity(identity);
 
@@ -897,8 +909,13 @@ void dGrass_packet_c::draw() {
 
                 Mtx interpMtx;
                 MtxP mtx = get_model_mtx(blade->m_modelMtx, interpMtx);
+#if TARGET_VITA
+                vita::place_leaf(tpl, mp_pos, mtx, placed);
+                vita::draw_grass_blade(tpl, placed, mp_colors, blade_amb_color(blade, tevstr));
+#else
                 transform_positions(tpl, mp_pos, mtx, xfPos);
                 blade_emit(tpl, xfPos, mp_colors, blade_amb_color(blade, tevstr));
+#endif
             }
             if (open) {
                 GXEnd();

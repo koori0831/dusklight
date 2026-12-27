@@ -51,6 +51,15 @@ void convert_floats(const Column& column, const uint8_t* const* in, uint32_t cou
     }
 }
 
+/** One number of each vertex. Returns its size. */
+template <typename T>
+uint32_t clear(uint8_t* out, uint32_t count, uint32_t stride) {
+    for (uint32_t i = 0; i < count; i++, out += stride) {
+        *reinterpret_cast<T*>(out) = 0;
+    }
+    return sizeof(T);
+}
+
 uint32_t color_of(GXCompType type, const uint8_t* p, bool little) {
     const auto half = [&] { return little ? uint32_t(p[0] | p[1] << 8) : uint32_t(p[0] << 8 | p[1]); };
     const auto pack = [](uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return r | g << 8 | b << 16 | a << 24; };
@@ -306,8 +315,8 @@ void VertexDecoder::decode(const uint8_t* vertices, uint32_t vertexSize, uint32_
             const Column& column = mColumns[c];
             uint8_t* const target = buffer + column.target;
             if (column.convert == nullptr) {
-                for (uint32_t i = 0; i < now; i++) {
-                    std::memset(target + i * mStride, 0, column.targetBytes);
+                for (uint32_t byte = 0; byte < column.targetBytes;) {
+                    byte += column.targetBytes % 4 == 0 ? clear<uint32_t>(target + byte, now, mStride) : clear<uint8_t>(target + byte, now, mStride);
                 }
                 continue;
             }

@@ -152,6 +152,18 @@ static void J3DLoadArrayBasePtr(GXAttr attr, void* data) {
 #endif
 
 void J3DShape::loadVtxArray() const {
+#if TARGET_VITA
+    const bool computed = j3dSys.getVtxPos() != mVertexData->getVtxPosArray() ||
+                          (!mHasNBT && j3dSys.getVtxNrm() != mVertexData->getVtxNrmArray()) ||
+                          j3dSys.getVtxCol() != mVertexData->getVtxColorArray(0);
+    J3DShapeDraw::sKeepsVertices = !computed && !mVertexData->mIsDeformed;
+    static bool sComputedArrays = false;
+    if (!computed && sComputedArrays) {
+        // Those of another model with the same shape are still there
+        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
+    }
+    sComputedArrays = computed;
+#endif
 #if TARGET_PC
     // TODO: these can very easily overcount if the data isn't in F32 format
     if (j3dSys.getVtxPos() != mVertexData->getVtxPosArray()) {

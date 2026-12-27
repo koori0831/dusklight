@@ -11,6 +11,10 @@
 #include "dusk/logging.h"
 #endif
 
+#if TARGET_VITA
+#include <vita/quick_gx.hpp>
+#endif
+
 void J3DGDSetGenMode(u8 nTexGens, u8 nChans, u8 nTevs, u8 nInds,
                      GXCullMode cm) {
     static u8 cm2hw[4] = {0, 2, 1, 3};
@@ -615,6 +619,19 @@ void J3DGDSetFogRangeAdj(GXBool enable, u16 center, GXFogAdjTable* table) {
     J3DGDWriteBPCmd(range_c);
 }
 
+#if TARGET_VITA
+void J3DFifoLoadPosMtxImm(MtxP mtx, u32 id) {
+    vita::load_matrix_3x4(4 * id, mtx);
+}
+
+void J3DFifoLoadNrmMtxImm(MtxP mtx, u32 id) {
+    vita::load_matrix_3x3(id * 3 + 0x400, &mtx[0][0], 4);
+}
+
+void J3DFifoLoadNrmMtxImm3x3(Mtx3P mtx, u32 id) {
+    vita::load_matrix_3x3(id * 3 + 0x400, &mtx[0][0], 3);
+}
+#else
 void J3DFifoLoadPosMtxImm(MtxP mtx, u32 id) {
     J3DFifoWriteXFCmdHdr(4 * id, 12);
     J3DGXCmd1f32ptr(&mtx[0][0]);
@@ -656,6 +673,7 @@ void J3DFifoLoadNrmMtxImm3x3(Mtx3P mtx, u32 id) {
     J3DGXCmd1f32ptr(&mtx[2][1]);
     J3DGXCmd1f32ptr(&mtx[2][2]);
 }
+#endif
 
 void J3DFifoLoadNrmMtxToTexMtx(MtxP mtx, u32 id) {
     J3DFifoWriteXFCmdHdr(4 * id, 12);

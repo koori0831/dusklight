@@ -5,6 +5,10 @@
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "SSystem/SComponent/c_counter.h"
 
+#if TARGET_VITA
+#include <vita/quick_gx.hpp>
+#endif
+
 #if TARGET_PC
 #include "dusk/interp/frame_interpolation.h"
 #endif
@@ -27,8 +31,10 @@ DEFINE_GRASS_ASSET(l_J_Ohana00_64TEX, u8, 0x800, {
 
 // from d_grass.inc
 static MtxP get_model_mtx(Mtx modelMtx, Mtx storage);
+#if !TARGET_VITA
 static void transform_positions(
     const batch::LeafTemplate& tpl, const Vec* posArray, const Mtx mtx, Vec* xfPos);
+#endif
 static void split_batch(u32& emitted, u32 vtxCount);
 #else
 #include "assets/l_J_Ohana00_64TEX.h"
@@ -851,6 +857,7 @@ static GXColor hana01_amb_color(int idx, const dKy_tevstr_c* tevstr) {
     return amb;
 }
 
+#if !TARGET_VITA
 static void flower_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos, GXColor amb) {
     for (u32 i = 0; i < tpl.vtxCount; i++) {
         const batch::LeafTemplate::Vtx& v = tpl.vtx[i];
@@ -862,6 +869,7 @@ static void flower_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos, G
         GXTexCoord1x8(v.tex);
     }
 }
+#endif
 
 void dFlower_packet_c::draw() {
     ZoneScoped;
@@ -897,7 +905,11 @@ void dFlower_packet_c::draw() {
         {GX_VA_TEX0, GX_INDEX8},
         {GX_VA_NULL, GX_NONE},
     };
+#if TARGET_VITA
+    static vita::PlacedLeaf placed;
+#else
     static Vec xfPos[256];
+#endif
     Mtx identity;
     MTXIdentity(identity);
 
@@ -968,8 +980,13 @@ void dFlower_packet_c::draw() {
 
                 Mtx interpMtx;
                 MtxP mtx = get_model_mtx(flower->m_modelMtx, interpMtx);
+#if TARGET_VITA
+                vita::place_leaf(tpl, reinterpret_cast<Vec*>(l_flowerPos), mtx, placed);
+                vita::draw_flower(tpl, placed, hana00_amb_color(flower, tevstr));
+#else
                 transform_positions(tpl, reinterpret_cast<Vec*>(l_flowerPos), mtx, xfPos);
                 flower_emit(tpl, xfPos, hana00_amb_color(flower, tevstr));
+#endif
             }
             if (open) {
                 GXEnd();
@@ -1054,8 +1071,13 @@ void dFlower_packet_c::draw() {
 
                 Mtx interpMtx;
                 MtxP mtx = get_model_mtx(flower->m_modelMtx, interpMtx);
+#if TARGET_VITA
+                vita::place_leaf(tpl, mp_pos, mtx, placed);
+                vita::draw_flower(tpl, placed, hana01_amb_color(idx, tevstr));
+#else
                 transform_positions(tpl, mp_pos, mtx, xfPos);
                 flower_emit(tpl, xfPos, hana01_amb_color(idx, tevstr));
+#endif
             }
             if (open) {
                 GXEnd();

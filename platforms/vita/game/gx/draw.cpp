@@ -34,6 +34,34 @@ constexpr aurora::Module Log{"draw"};
 constexpr uint32_t MaxVertices = 65536;  // of one batch, for indices of 16 bits
 constexpr uint32_t MaxIndices = 196608;
 
+/**
+ * To measure the work of the processor in an emulator, where no shader can be compiled: does all of
+ * it as if every program were there, except for the calls that need one.
+ */
+#if VITA_DRY_RUN
+constexpr bool DryRun = true;
+#else
+constexpr bool DryRun = false;
+#endif
+
+/** Adds the time that it exists to a sum. There are hundreds in a frame, so only a few frames ask for the time. */
+class Timer {
+public:
+    explicit Timer(uint32_t& sum) : mSum(sum), mStart(frame_number() % Period == 0 ? sceKernelGetProcessTimeWide() : 0) {}
+    Timer(const Timer&) = delete;
+    Timer& operator=(const Timer&) = delete;
+    ~Timer() {
+        if (mStart != 0) {
+            mSum += uint32_t(sceKernelGetProcessTimeWide() - mStart) * Period;
+        }
+    }
+
+private:
+    static constexpr uint32_t Period = 16;
+    uint32_t& mSum;
+    uint64_t mStart;
+};
+
 // ---------------------------------------------------------------------------------------------
 // Programs
 
@@ -83,8 +111,17 @@ void update_shader(Shader& shader, bool wait) {
         return;
     }
     shader.looked = finished_programs();
-    shader.state = wait ? wait_for_program(shader.hash, shader.program) : find_program(shader.hash, shader.program);
+    shader.state = DryRun ? ProgramState::Ready :
+                   wait   ? wait_for_program(shader.hash, shader.program) :
+                            find_program(shader.hash, shader.program);
     if (shader.state != ProgramState::Ready) {
+        return;
+    }
+    if constexpr (DryRun) {
+        for (BoundUniform& bound : shader.uniforms) {
+            bound.floats = bound.use.count * 4;
+            bound.plain = shader.hasBuffer = true;
+        }
         return;
     }
     for (BoundUniform& bound : shader.uniforms) {
@@ -109,7 +146,7 @@ void update_vertex_shader(VertexShader& shader, bool wait) {
         return;
     }
     update_shader(shader, wait);
-    if (shader.state != ProgramState::Ready) {
+    if (shader.state != ProgramState::Ready || DryRun) {
         return;
     }
     std::array<SceGxmVertexAttribute, 16> attributes{};
@@ -308,9 +345,18 @@ SceGxmDepthFunc depth_function() {
     return g_gxState.depthCompare ? Functions[uint32_t(g_gxState.depthFunc) & 7] : SCE_GXM_DEPTH_FUNC_ALWAYS;
 }
 
+void draw_triangles(const uint16_t* indices, uint32_t count) {
+    if constexpr (!DryRun) {
+        check(sceGxmDraw(context(), SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count), "sceGxmDraw");
+    }
+}
+
 void set_uniforms(const Shader& shader, bool fragment) {
     void* buffer = nullptr;
-    if (shader.hasBuffer) {
+    if constexpr (DryRun) {
+        static float s_dryBuffer[4096];
+        buffer = s_dryBuffer;
+    } else if (shader.hasBuffer) {
         const int reserved = fragment ? sceGxmReserveFragmentDefaultUniformBuffer(context(), &buffer) :
                                         sceGxmReserveVertexDefaultUniformBuffer(context(), &buffer);
         if (!check(reserved, "uniform buffer")) {
@@ -369,7 +415,7 @@ bool set_up(bool wide) {
     }
     const Blend blend = current_blend(s_state);
     SceGxmFragmentProgram* const program = vertex.patched != nullptr && fragment.program ? find_fragment_program(vertex, fragment, blend) : nullptr;
-    s_batch.drawable = program != nullptr;
+    s_batch.drawable = program != nullptr || DryRun;
     s_batch.vertexShader = &vertex;
     s_batch.fragmentShader = &fragment;
     if ((!s_batch.drawable && !capturing()) || !ensure_scene()) {
@@ -386,8 +432,10 @@ bool set_up(bool wide) {
     const int factor = whole(backs ? g_gxState.backScale : g_gxState.frontScale);
     const int units = whole(backs ? g_gxState.backOffset : g_gxState.frontOffset);
     if (s_batch.drawable) {
-        bind_vertex_program(vertex.patched);
-        bind_fragment_program(program);
+        if constexpr (!DryRun) {
+            bind_vertex_program(vertex.patched);
+            bind_fragment_program(program);
+        }
         bind_depth(depth, writesDepth);
         bind_cull(cull);
         bind_depth_bias(factor, units);
@@ -453,7 +501,7 @@ bool bring_state(bool wide) {
     if (sameContext && sameMatrix && (dirty & ~DirtyImmediates) == 0) {
         return s_batch.visible;
     }
-    const uint64_t start = sceKernelGetProcessTimeWide();
+    const Timer timer(s_counts.stateTime);
     flush_draws();
     s_batch.matrix = g_gxState.currentPnMtx;
     if (!sameContext || (dirty & (DirtyPipeline | DirtyTextures)) != 0 || !update_uniforms()) {
@@ -462,7 +510,6 @@ bool bring_state(bool wide) {
         s_batch.wide = wide;
         s_batch.scene = scene_number();
     }
-    s_counts.stateTime += uint32_t(sceKernelGetProcessTimeWide() - start);
     return s_batch.visible;
 }
 
@@ -541,13 +588,19 @@ Point project(const uint8_t* vertex) {
     return point;
 }
 
+/** The size of a pixel where the divisor is one. */
+struct PixelSize {
+    float x = 2 / std::max(g_gxState.renderViewport.width, 1.0f) / g_gxState.proj.m0[0];
+    float y = 2 / std::max(g_gxState.renderViewport.height, 1.0f) / g_gxState.proj.m1[1];
+};
+
 /** A copy of a vertex, moved by some pixels. */
-void write_corner(uint8_t* to, const uint8_t* vertex, uint32_t stride, const Point& point, float x, float y) {
-    std::memcpy(to, vertex, stride);
-    const float perX = 2 / std::max(g_gxState.renderViewport.width, 1.0f) * point.w / g_gxState.proj.m0[0];
-    const float perY = 2 / std::max(g_gxState.renderViewport.height, 1.0f) * point.w / g_gxState.proj.m1[1];
-    const float position[3] = {point.view[0] + x * perX, point.view[1] + y * perY, point.view[2]};
+void write_corner(uint8_t* to, const uint8_t* vertex, uint32_t stride, const Point& point, const PixelSize& pixel, float x, float y) {
+    const float position[3] = {point.view[0] + x * pixel.x * point.w, point.view[1] + y * pixel.y * point.w, point.view[2]};
     std::memcpy(to, position, sizeof position);
+    for (uint32_t i = sizeof position; i < stride; i += 4) {  // a call of memcpy would take longer than the copy
+        std::memcpy(to + i, vertex + i, 4);
+    }
 }
 
 /** The step of the texture coordinates across a line or a point. */
@@ -593,6 +646,7 @@ void draw_wide(const DrawCall& call) {
         return;
     }
     corners.resize(shapes * 4 * stride);
+    const PixelSize pixel;
     for (uint32_t i = 0; i < shapes; i++) {
         const uint8_t* const a = decoded.data() + i * step * stride;
         uint8_t* const to = corners.data() + i * 4 * stride;
@@ -600,7 +654,7 @@ void draw_wide(const DrawCall& call) {
         if (points) {
             for (uint32_t c = 0; c < 4; c++) {
                 const bool right = c & 1, low = c >= 2;
-                write_corner(to + c * stride, a, stride, from, right ? half : -half, low ? half : -half);
+                write_corner(to + c * stride, a, stride, from, pixel, right ? half : -half, low ? half : -half);
                 add_texture_step(to + c * stride, layout, true, right ? across : 0, low ? across : 0);
             }
             continue;
@@ -613,7 +667,7 @@ void draw_wide(const DrawCall& call) {
         y = length > 1e-5f ? y / length : 0;
         for (uint32_t c = 0; c < 4; c++) {
             const float side = c & 1 ? half : -half;
-            write_corner(to + c * stride, c < 2 ? a : b, stride, c < 2 ? from : end, -y * side, x * side);
+            write_corner(to + c * stride, c < 2 ? a : b, stride, c < 2 ? from : end, pixel, -y * side, x * side);
             add_texture_step(to + c * stride, layout, false, 0, c & 1 ? across : 0);
         }
     }
@@ -641,7 +695,7 @@ void draw(const DrawCall& call) noexcept {
     if (!bring_state(wide)) {
         return;
     }
-    const uint64_t start = sceKernelGetProcessTimeWide();
+    const Timer timer(s_counts.vertexTime);
     prepare_decoder(call.format);
     s_counts.vertices += call.vertexCount;
     if (wide) {
@@ -651,7 +705,6 @@ void draw(const DrawCall& call) noexcept {
         add_indices(call, s_batch.vertexCount);
         s_batch.vertexCount += call.vertexCount;
     }
-    s_counts.vertexTime += uint32_t(sceKernelGetProcessTimeWide() - start);
 }
 
 bool draw_shape(const ShapeList& list) noexcept {
@@ -663,7 +716,7 @@ bool draw_shape(const ShapeList& list) noexcept {
     if (shape->indexCount == 0 || !bring_state(false)) {
         return true;
     }
-    const uint64_t start = sceKernelGetProcessTimeWide();
+    const Timer timer(s_counts.meshTime);
     const VertexLayout& layout = s_batch.vertexShader->layout;
     bool isNew = false;
     const Mesh* const mesh = find_mesh(*shape, list, s_state, layout, isNew);
@@ -674,7 +727,7 @@ bool draw_shape(const ShapeList& list) noexcept {
     flush_draws();
     if (s_batch.drawable) {
         sceGxmSetVertexStream(context(), 0, mesh->vertices);
-        check(sceGxmDraw(context(), SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, mesh->indices, mesh->indexCount), "sceGxmDraw");
+        draw_triangles(mesh->indices, mesh->indexCount);
     }
     if (capturing()) {
         CapturedDraw& captured = s_batch.captured;
@@ -686,7 +739,6 @@ bool draw_shape(const ShapeList& list) noexcept {
     }
     s_counts.meshes++;
     s_counts.meshIndices += mesh->indexCount;
-    s_counts.meshTime += uint32_t(sceKernelGetProcessTimeWide() - start);
     return true;
 }
 
@@ -697,7 +749,7 @@ void flush_draws() noexcept {
         if (indices != nullptr) {
             std::memcpy(indices, s_batch.indices.data(), count * sizeof(uint16_t));
             if (s_batch.drawable) {
-                check(sceGxmDraw(context(), SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count), "sceGxmDraw");
+                draw_triangles(indices, count);
             }
             if (capturing()) {
                 CapturedDraw& captured = s_batch.captured;
