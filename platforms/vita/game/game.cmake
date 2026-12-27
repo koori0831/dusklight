@@ -75,7 +75,7 @@ foreach (name IN ITEMS batch offset_ptr string cast)
     list(APPEND VITA_DUSK_FILES src/helpers/${name}.cpp)
 endforeach ()
 set(VITA_SYSTEM_FILES)
-foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pad profile)
+foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pad profile tour)
     list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/${name}.cpp)
 endforeach ()
 add_library(vita_dusk OBJECT ${VITA_DUSK_FILES} ${VITA_SYSTEM_FILES}

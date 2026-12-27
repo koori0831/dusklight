@@ -50,7 +50,9 @@
 #include "../gx/renderer.hpp"
 #include "host.hpp"
 #include "log.hpp"
+#include "nod.hpp"
 #include "sampler.hpp"
+#include "tour.hpp"
 
 // Memory for malloc: the game's own heaps (see host.cpp), and everything that Aurora and the C++
 // library allocate. Textures and the buffers of the GPU come from separate memory.
@@ -103,6 +105,7 @@ void open_disc() {
     if (path.empty()) {
         DuskLog.fatal("No disc image: copy the .iso of the GameCube disc to {}", vita::DataFolder);
     }
+    vita::set_disc_path(path);
     if (!aurora_dvd_open(path.c_str())) {
         DuskLog.fatal("Not a GameCube disc image: {}", path);
     }
@@ -132,6 +135,7 @@ void set_language() {
 /** One step of the game: input, logic, and sound. Draws too, unless drawing has its own step. */
 void run_tick(float seconds) {
     dusk::game_clock::begin_sim_tick();
+    vita::tour::step();
     mDoCPd_c::read();
     dusk::gyro::read(seconds);
     dusk::processGameCombos();
@@ -221,6 +225,7 @@ int game_thread(SceSize, void*) {
     mDoDvdThd::SyncWidthSound = false;
 
     create_game();
+    vita::tour::load();
     DuskLog.info("The game starts");
     dusk::game_clock::initialize();
     while (dusk::IsRunning) {

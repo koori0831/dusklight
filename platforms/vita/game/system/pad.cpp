@@ -1,6 +1,7 @@
 // The controller functions of the GameCube's SDK (PAD) for the buttons, sticks and motion sensors
 // of the console. There is one player.
 #include "pad.hpp"
+#include "tour.hpp"
 
 #include <dolphin/pad.h>
 
@@ -119,6 +120,7 @@ u32 PADRead(PADStatus* status) {
     pad.stickY = stick_value(data.ly, true);
     pad.substickX = stick_value(data.rx, false);
     pad.substickY = stick_value(data.ry, true);
+    vita::tour::hold(pad);
     pad.triggerLeft = pad.button & PAD_TRIGGER_L ? 0xFF : 0;
     pad.triggerRight = pad.button & PAD_TRIGGER_R ? 0xFF : 0;
     return 0;  // no port has a motor

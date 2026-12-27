@@ -14,6 +14,9 @@
 #include <dolphin/os.h>
 #endif
 #include <cstring>
+#if TARGET_VITA
+#include <vita/yaz0.hpp>
+#endif
 
 #if PLATFORM_GCN
 const u32 stack_size = 0xc00;
@@ -387,6 +390,17 @@ int decompSZS_subroutine(u8* src, u8* dest) {
             if ((src > srcLimit) && transLeft) {
                 src = nextSrcData(src);
             }
+#if TARGET_VITA
+            if (fileOffset == 0) {
+                ts += vita::unpack_yaz0_groups(src, transLeft ? srcLimit : (u8*)UINTPTR_MAX, dest, endPtr);
+                if (dest == endPtr) {
+                    break;
+                }
+                if ((src > srcLimit) && transLeft) {
+                    continue;
+                }
+            }
+#endif
             currCodeByte = *src++;
             validBitCount = 8;
         }

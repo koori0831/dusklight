@@ -3,6 +3,9 @@
 #include "JSystem/JKernel/JKRDecomp.h"
 #include "JSystem/JKernel/JKRAramPiece.h"
 #include "global.h"
+#if TARGET_VITA
+#include <vita/yaz0.hpp>
+#endif
 
 #if PLATFORM_GCN
 const u32 stack_size = 0x800;
@@ -236,6 +239,15 @@ void JKRDecomp::decodeSZS(u8* src_buffer, u8* dst_buffer, u32 srcSize, u32 dstSi
     u8* curSrcPos = src_buffer + 0x10;
     do {
         if (chunkBitsLeft == 0) {
+#if TARGET_VITA
+            if (dstSize == 0) {
+                u8* end = (u32)(decompEnd - dst_buffer) > srcSize ? dst_buffer + srcSize : decompEnd;
+                srcSize -= vita::unpack_yaz0_groups(curSrcPos, (u8*)UINTPTR_MAX, dst_buffer, end);
+                if (srcSize == 0 || dst_buffer == decompEnd) {
+                    return;
+                }
+            }
+#endif
             chunkBits = curSrcPos[0];
             chunkBitsLeft = 8;
             curSrcPos++;

@@ -14,6 +14,9 @@
 #include <stdint.h>
 
 #include "JSystem/JKernel/JKRExpHeap.h"
+#if TARGET_VITA
+#include <vita/yaz0.hpp>
+#endif
 
 static int JKRDecompressFromDVD(JKRDvdFile*, void*, u32, u32, u32, u32, u32*);
 static int decompSZS_subroutine(u8*, u8*);
@@ -360,6 +363,17 @@ int decompSZS_subroutine(u8* src, u8* dest) {
                     return -1;
                 }
             }
+#if TARGET_VITA
+            if (fileOffset == 0) {
+                ts += vita::unpack_yaz0_groups(src, transLeft ? srcLimit : (u8*)UINTPTR_MAX, dest, endPtr);
+                if (dest == endPtr) {
+                    break;
+                }
+                if ((src > srcLimit) && transLeft) {
+                    continue;
+                }
+            }
+#endif
             currCodeByte = *src++;
             validBitCount = 8;
         }
