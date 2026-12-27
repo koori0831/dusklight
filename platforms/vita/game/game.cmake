@@ -35,6 +35,8 @@ if (VITA_TRAINING_DATA)
     endforeach ()
     add_compile_options("-fprofile-use=${CMAKE_BINARY_DIR}/training" -fprofile-partial-training
         -Wno-missing-profile -Wno-coverage-mismatch)
+    # Its counts come from several threads and do not add up.
+    set_property(SOURCE src/m_Do/m_Do_Reset.cpp APPEND PROPERTY COMPILE_OPTIONS -fprofile-correction)
 endif ()
 
 # Header-only use, except for the hash containers of Abseil.
