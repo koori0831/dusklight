@@ -27,6 +27,7 @@
 #include "device.hpp"
 #include "gpu_memory.hpp"
 #include "internal.hpp"
+#include "shader_list.hpp"
 
 namespace vita::gx {
 namespace {
@@ -244,12 +245,38 @@ uint32_t read_folder(const std::string& folder) {
     return count;
 }
 
+/** Makes the next program of the lists that is not there yet. False when all of them are. */
+bool prepare_listed() {
+    static uint32_t s_made = 0;
+    while (const std::optional<ListedShader> shader = next_listed_shader()) {
+        const uint64_t hash = hash_text(shader->source);
+        {
+            const std::lock_guard lock(s_mutex);
+            if (s_finished.contains(hash) || !s_known.insert(hash).second) {
+                continue;
+            }
+        }
+        finish(hash, make_program(hash, shader->fragment, shader->source));
+        s_made++;
+        return true;
+    }
+    Log.info("all {} shaders of the lists are there, {} of them new", listed_shaders(), s_made);
+    return false;
+}
+
 int shader_thread(SceSize, void*) {
     const uint64_t start = sceKernelGetProcessTimeWide();
     const uint32_t count = read_folder(PackageFolder) + read_folder(cache_folder());
     Log.info("read {} programs in {} ms", count, (sceKernelGetProcessTimeWide() - start) / 1000);
+    bool listed = true;
     for (;;) {
-        if (!do_next_job()) {
+        // What the game waits for comes first.
+        if (do_next_job()) {
+            continue;
+        }
+        save_shader_list();
+        listed = listed && start_compiler() && prepare_listed();
+        if (!listed) {
             sceKernelWaitSema(s_wake, 1, nullptr);
         }
     }
@@ -263,6 +290,7 @@ uint64_t hash_text(std::string_view text) noexcept {
 }
 
 void start_shader_thread() {
+    read_shader_lists();
     s_wake = sceKernelCreateSema("shader requests", 0, 0, 1 << 20, nullptr);
     s_finishedSignal = sceKernelCreateSema("shaders", 0, 0, 1 << 20, nullptr);
     const SceUID thread = sceKernelCreateThread("shaders", shader_thread, Priority, StackBytes, 0, 0, nullptr);

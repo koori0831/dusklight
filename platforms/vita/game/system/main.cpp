@@ -1,6 +1,6 @@
 // Entry point of the game on the console. The counterpart on the desktop is
-// src/m_Do/m_Do_main.cpp: this one has no window, launcher, command line or mods, and takes the disc
-// image from the memory card.
+// src/m_Do/m_Do_main.cpp: this one has no window, launcher or command line, and takes the disc image
+// from the memory card.
 #include "m_Do/m_Do_main.h"
 
 #include "DynamicLink.h"
@@ -51,9 +51,11 @@
 #include "../gx/renderer.hpp"
 #include "host.hpp"
 #include "log.hpp"
+#include "mods.hpp"
 #include "nod.hpp"
 #include "sampler.hpp"
 #include "tour.hpp"
+#include "training.hpp"
 
 // Memory for malloc: the game's own heaps (see host.cpp), and everything that Aurora and the C++
 // library allocate. Textures and the buffers of the GPU come from separate memory.
@@ -215,6 +217,8 @@ int game_thread(SceSize, void*) {
     dusk::OSReportReallyForceEnable = file_exists(std::string(vita::DataFolder) + VerboseFile);
 
     dusk::registerSettings();
+    // Turning the console aims the bow and the like, unless the settings file says otherwise.
+    dusk::getSettings().game.enableGyroAim.setValue(true);
     dusk::ConfigPath = vita::DataFolder;
     dusk::CachePath = vita::DataFolder;
     dusk::config::load_from_user_preferences();
@@ -225,6 +229,7 @@ int game_thread(SceSize, void*) {
         DuskLog.fatal("Could not start the renderer");
     }
     open_disc();
+    vita::load_mods();
     dusk::IsGameLaunched = true;
     dusk::version::init();
     set_language();
@@ -250,6 +255,7 @@ int game_thread(SceSize, void*) {
             vita::gx::add_idle_time(vita::pace::take_idle_time());
             aurora_end_frame();
             vita::profile::count_frame();
+            vita::write_training();
         }
     }
     sceKernelExitProcess(0);

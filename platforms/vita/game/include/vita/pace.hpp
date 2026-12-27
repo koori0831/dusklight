@@ -33,6 +33,9 @@ uint32_t take_idle_time() noexcept;
 /** Makes the console seem slower, to try the above: microseconds to waste for each step and each picture. */
 void slow_down(uint32_t step, uint32_t picture) noexcept;
 
+/** Whether to start the next step at once, instead of when it is due. For tours that are to end soon. */
+void hurry(bool on) noexcept;
+
 /** Tells the log how fast the game ran. */
 void count_step() noexcept;
 

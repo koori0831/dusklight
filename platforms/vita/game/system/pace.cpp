@@ -23,7 +23,7 @@ constexpr int64_t MostDelay = 4 * StepTime;
 constexpr int64_t SleepError = 300;
 constexpr uint32_t ReportPeriod = 300;  // steps
 
-bool s_everyPicture = false, s_skips = false, s_draws = false;
+bool s_everyPicture = false, s_skips = false, s_draws = false, s_hurries = false;
 int64_t s_nextStep = 0;  // when it is due
 int s_stepsSincePicture = 0;
 uint32_t s_idle = 0;
@@ -70,7 +70,7 @@ bool skips_picture() noexcept { return s_skips; }
 void wait_for_step() noexcept {
     const int64_t start = now();
     int64_t time = start;
-    while (time < s_nextStep) {
+    while (time < s_nextStep && !s_hurries) {
         const int64_t left = s_nextStep - time;
         sceKernelDelayThread(SceUInt(left > 2 * SleepError ? left - SleepError : 50));
         time = now();
@@ -96,6 +96,8 @@ void slow_down(uint32_t step, uint32_t picture) noexcept {
     s_wasteOfStep = step;
     s_wasteOfPicture = picture;
 }
+
+void hurry(bool on) noexcept { s_hurries = on; }
 
 void count_step() noexcept {
     const int64_t time = now();

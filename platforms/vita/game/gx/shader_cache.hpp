@@ -24,7 +24,7 @@ enum class ProgramState : uint8_t {
     Missing,  // it cannot be had
 };
 
-/** Reads what is in the cache already, and then waits for requests. */
+/** Reads what is in the cache already, and then waits for requests. Without any, makes the programs of the lists. */
 void start_shader_thread();
 
 /** The same text always has the same hash. */

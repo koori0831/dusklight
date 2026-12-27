@@ -6,6 +6,7 @@
 //     <second> camera <x> <y>         right stick, -59 to 59
 //     <second> hold <buttons>         hexadecimal PAD_BUTTON_ bits, 0 lets go
 //     <second> slow <step> <picture>  makes the console slower by these milliseconds
+//     <second> hurry <on>             1 plays as fast as the console can, 0 at the normal speed
 //
 // The seconds count steps of the game (30 a second), not real time, so that a slow build sees the
 // same tour. A # starts a comment.
@@ -24,7 +25,7 @@
 namespace {
 
 struct Stop {
-    enum class Kind { Warp, Stick, Camera, Hold, Slow } kind;
+    enum class Kind { Warp, Stick, Camera, Hold, Slow, Hurry } kind;
     int tick;
     std::string stage;
     int x = 0, y = 0, layer = -1;
@@ -66,6 +67,8 @@ void vita::tour::load() {
             stop.kind = Stop::Kind::Hold;
         } else if (std::sscanf(line, "%f slow %d %d", &second, &stop.x, &stop.y) == 3) {
             stop.kind = Stop::Kind::Slow;
+        } else if (std::sscanf(line, "%f hurry %d", &second, &stop.x) == 2) {
+            stop.kind = Stop::Kind::Hurry;
         } else {
             continue;
         }
@@ -85,6 +88,7 @@ void vita::tour::step() {
         case Stop::Kind::Camera: s_cameraX = stop.x; s_cameraY = stop.y; break;
         case Stop::Kind::Hold: s_buttons = static_cast<unsigned>(stop.x); break;
         case Stop::Kind::Slow: vita::pace::slow_down(stop.x * 1000, stop.y * 1000); break;
+        case Stop::Kind::Hurry: vita::pace::hurry(stop.x != 0); break;
         }
     }
     s_tick++;

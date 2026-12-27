@@ -16,6 +16,7 @@ A native PS Vita version of Dusklight, in two parts that will grow together:
 | `tools/scenepack` | PC tool: one room of the disc to a scene pack |
 | `tools/packview` | PC check: draws a scene pack with OpenGL |
 | `tools/framereplay` | PC check: draws a frame that the game captured |
+| `tools/make_package.py` | Puts your disc image and mods into the package |
 | `tools/profile.py` | Lists the functions that took the time of the game |
 | `sceneviewer` | Vita app: draws scene packs and measures |
 | `game/gx` | The game's renderer |
@@ -32,12 +33,26 @@ but Abseil are only headers:
         -DVITA_ABSEIL_DIR=... -DVITA_JSON_DIR=... -DVITA_TRACY_DIR=... -DVITA_XXHASH_DIR=...
     cmake --build build/vita
 
-Install `dusklight_vita.vpk`, and copy your own disc image (`.iso`) to `ux0:data/dusklight_vita`. The
-console needs `ur0:data/libshacccg.suprx`, its own shader compiler. New shaders compile in the background:
-what needs one appears a moment later the first time. They are kept in `ux0:data/dusklight_vita/gxp`, and
-those in the folder `gxp` of the package come first.
+Then put your own disc image into the package, and mods if you like:
 
-Cross is A, Square B, Circle X, Triangle Y, SELECT Z, and START, L and R are what they were.
+    platforms/vita/tools/make_package.py dusklight_vita.vpk game.iso my_dusklight.vpk --mod korean.dusk
+
+This package holds the game: keep it to yourself. Or install `dusklight_vita.vpk` as it is, and copy the disc
+image (`.iso`) to `ux0:data/dusklight_vita` and mods to the folder `mods` there.
+
+The console needs `ur0:data/libshacccg.suprx`, its own shader compiler. New shaders compile in the background:
+what needs one appears a moment later the first time. They are kept in `ux0:data/dusklight_vita/gxp`, and
+those in the folder `gxp` of the package come first. `shaders.list` next to it names the shaders that the game
+ever needed. A package can bring such a list (`-DVITA_SHADER_LIST=...`): the console then compiles those
+before the game asks for them. `make_package.py --console-data` takes both from a copy of the data folder.
+
+Cross is A, Square B, Circle X, Triangle Y, SELECT Z, and START, L and R are what they were. The game shows
+these buttons in place of those of the GameCube (`game/system/button_art.cpp`).
+
+### Mods
+
+Of a `.dusk` file, the console uses the files in its folder `overlay`, which take the place of those on the disc.
+That is enough for translations. Code and textures of mods do not work yet.
 
 ### How it uses the console
 
@@ -70,6 +85,8 @@ build. If the game ends with the first samples, the next start leaves the thread
 
 `-DVITA_PROCESS_TIMES=ON` adds the time of each kind of process to the log. `-DVITA_DRY_RUN=ON` draws nothing, but
 does all the work of the processor for it: an emulator without a shader compiler skips most of that otherwise.
+
+`-DVITA_TRAINING=ON` counts what the code does, see `game/system/training.cpp`.
 
 With `-DVITA_CAPTURE=ON` the game writes every 300th frame to `ux0:data/dusklight_vita/frames`, or every
 n-th with the number n in the file `period` there. `tools/framereplay/framereplay.py` draws such a file on a

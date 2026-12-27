@@ -156,6 +156,9 @@ protected:
     void*& getFileDataPointer(int idx) const;
     void initFileDataPointers();
 #endif
+#if TARGET_VITA
+    void* fetchWithButtons(SDIFileEntry*);
+#endif
 
 public:
     bool getDirEntry(SDirEntry*, u32) const;

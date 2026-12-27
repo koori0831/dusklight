@@ -21,6 +21,7 @@
 #include "internal.hpp"
 #include "mesh.hpp"
 #include "shader_cache.hpp"
+#include "shader_list.hpp"
 #include "texture_cache.hpp"
 #include "triangles.hpp"
 #include "vertex_decode.hpp"
@@ -174,6 +175,7 @@ VertexShader& find_vertex_shader(const VertexKey& key) {
     lastKey = key;
     last = &shader;
     if (isNew) {
+        remember_shader(key);
         request_shader(shader, write_vertex_shader(key), false);
         shader.layout = vertex_layout(key);
     }
@@ -191,6 +193,7 @@ Shader& find_fragment_shader(const FragmentKey& key) {
     std::memcpy(&lastKey, &key, size);
     last = &it->second;
     if (isNew) {
+        remember_shader(key);
         request_shader(it->second, write_fragment_shader(key), true);
     }
     return it->second;

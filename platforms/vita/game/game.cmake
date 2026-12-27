@@ -19,6 +19,23 @@ add_compile_options(-mtune=cortex-a9 -mfpu=neon -fno-short-enums -fsigned-char
     -fno-aggressive-loop-optimizations -ffunction-sections -fdata-sections -Wno-multichar
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-trigraphs> $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
 
+# See system/training.cpp. The names of the files are those of the objects in the build folder.
+option(VITA_TRAINING "Count what the code does, and write it to training.gcfn in ux0:data/dusklight_vita" OFF)
+if (VITA_TRAINING)
+    add_compile_options(-fprofile-generate -fprofile-info-section=gcov_info -fprofile-update=single)
+endif ()
+
+set(VITA_TRAINING_DATA "" CACHE PATH "Folder with the .gcda files that tools/unpack_training.sh made of training.gcfn")
+if (VITA_TRAINING_DATA)
+    # The compiler looks for a name that is made of the whole path of the object.
+    file(GLOB_RECURSE files RELATIVE "${VITA_TRAINING_DATA}" "${VITA_TRAINING_DATA}/*.gcda")
+    foreach (file IN LISTS files)
+        string(REPLACE "/" "#" name "${CMAKE_BINARY_DIR}/${file}")
+        configure_file("${VITA_TRAINING_DATA}/${file}" "${CMAKE_BINARY_DIR}/training/${name}" COPYONLY)
+    endforeach ()
+    add_compile_options("-fprofile-use=${CMAKE_BINARY_DIR}/training" -Wno-missing-profile -Wno-coverage-mismatch)
+endif ()
+
 # Header-only use, except for the hash containers of Abseil.
 foreach (name IN ITEMS ABSEIL JSON TRACY XXHASH)
     set(VITA_${name}_DIR "" CACHE PATH "Source folder of this library")
@@ -80,9 +97,14 @@ foreach (name IN ITEMS batch offset_ptr string cast)
     list(APPEND VITA_DUSK_FILES src/helpers/${name}.cpp)
 endforeach ()
 set(VITA_SYSTEM_FILES)
-foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pace pad profile tour)
+foreach (name IN ITEMS action_bindings audio_output button_art main mods no_desktop no_mods pace pad profile tour)
     list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/${name}.cpp)
 endforeach ()
+if (VITA_TRAINING)
+    set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/system/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS VITA_TRAINING)
+    set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/system/training.cpp APPEND PROPERTY COMPILE_DEFINITIONS VITA_TRAINING)
+    list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/training.cpp)
+endif ()
 add_library(vita_dusk OBJECT ${VITA_DUSK_FILES} ${VITA_SYSTEM_FILES}
     libs/freeverb/allpass.cpp libs/freeverb/comb.cpp libs/freeverb/revmodel.cpp)
 target_link_libraries(vita_dusk PRIVATE vita_game_flags)
@@ -133,8 +155,10 @@ target_include_directories(vita_abseil PRIVATE ${VITA_ABSEIL_DIR})
 add_executable(dusklight_vita)
 target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
     -Wl,--gc-sections -Wl,--no-enum-size-warning
+    # vita-elf-create writes its tables behind the code, and fails if the data starts right there.
+    -Wl,--defsym=__sce_headroom=0x4000
     -Wl,--start-group ${JSYSTEM_LIBRARIES} -Wl,--end-group vita_abseil
-    fmt SDL3 m
+    fmt SDL3 z m
     # The C++ library asks for the thread functions by weak names, which alone do not link them.
     -Wl,--whole-archive -lpthread -Wl,--no-whole-archive
     SceShaccCgExt SceShaccCg_stub taihen_stub SceKernelThreadMgr_stub
@@ -147,7 +171,17 @@ target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")  # 365 MiB of main memory
 vita_create_self(dusklight_eboot.bin dusklight_vita UNSAFE)
+set(VITA_SHADER_LIST "" CACHE FILEPATH "The shaders.list of consoles that played before, so that this one knows early what to compile")
+set(VITA_PACKAGE_FILES FILE ${CMAKE_CURRENT_LIST_DIR}/../sceneviewer/sce_sys/icon0.png sce_sys/icon0.png)
+if (VITA_SHADER_LIST)
+    list(APPEND VITA_PACKAGE_FILES FILE ${VITA_SHADER_LIST} shaders.list)
+endif ()
+set(VITA_MODS "" CACHE STRING "Mods (.dusk files, separated by ;) to put into the package")
+foreach (mod IN LISTS VITA_MODS)
+    get_filename_component(name ${mod} NAME)
+    list(APPEND VITA_PACKAGE_FILES FILE ${mod} mods/${name})
+endforeach ()
 vita_create_vpk(dusklight_vita.vpk DUSKTP001 dusklight_eboot.bin
     VERSION "00.01"
     NAME "Dusklight Vita"
-    FILE ${CMAKE_CURRENT_LIST_DIR}/../sceneviewer/sce_sys/icon0.png sce_sys/icon0.png)
+    ${VITA_PACKAGE_FILES})

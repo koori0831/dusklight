@@ -9,6 +9,20 @@
 #include "JSystem/JKernel/JKRMemArchive.h"
 #include "JSystem/JUtility/JUTAssert.h"
 
+#if TARGET_VITA
+#include <vita/button_art.hpp>
+
+void* JKRArchive::fetchWithButtons(SDIFileEntry* fileEntry) {
+    const bool isNew = JKAR_DATA(fileEntry) == NULL;
+    void* resource = fetchResource(fileEntry, NULL);
+    // What a mod brings is not at JKAR_DATA, so it stays as it is.
+    if (isNew && resource != NULL && resource == JKAR_DATA(fileEntry)) {
+        vita::draw_button(mStringTable + fileEntry->getNameOffset(), static_cast<u8*>(resource));
+    }
+    return resource;
+}
+#endif
+
 JKRArchive* JKRArchive::check_mount_already(s32 entryNum, JKRHeap* heap) {
     if (heap == NULL) {
         heap = JKRGetCurrentHeap();
@@ -142,7 +156,11 @@ void* JKRArchive::getResource(const char* path) {
     }
 
     if (fileEntry) {
+#if TARGET_VITA
+        return fetchWithButtons(fileEntry);
+#else
         return fetchResource(fileEntry, NULL);
+#endif
     }
 
     return NULL;
@@ -158,7 +176,11 @@ void* JKRArchive::getResource(u32 type, const char* path) {
     }
 
     if (fileEntry) {
+#if TARGET_VITA
+        return fetchWithButtons(fileEntry);
+#else
         return fetchResource(fileEntry, NULL);
+#endif
     }
 
     return NULL;
