@@ -631,7 +631,13 @@ static void transform_positions(
 #endif
 
 static void split_batch(u32& emitted, u32 vtxCount) {
-    if (emitted + vtxCount > 0xFFFF) {
+#if TARGET_VITA
+    // The renderer needs the memory for the vertices of a batch in one piece.
+    constexpr u32 MaxVertices = 0x2FFF;
+#else
+    constexpr u32 MaxVertices = 0xFFFF;
+#endif
+    if (emitted + vtxCount > MaxVertices) {
         GXEnd();
         GXBegin(GX_TRIANGLES, GX_VTXFMT1, GX_AUTO);
         emitted = 0;
