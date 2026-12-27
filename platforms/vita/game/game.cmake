@@ -168,7 +168,7 @@ target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
     SceShaccCgExt SceShaccCg_stub taihen_stub SceKernelThreadMgr_stub
     # Named by parts of SDL that the game never calls.
     SceAudioIn_stub SceCamera_stub SceCommonDialog_stub SceHid_stub SceIme_stub
-    SceAudio_stub SceCtrl_stub SceDisplay_stub SceGxm_stub SceJpeg_stub SceKernelDmacMgr_stub SceMotion_stub
+    SceAudio_stub SceCtrl_stub SceDisplay_stub SceGxm_stub SceJpeg_stub_weak SceKernelDmacMgr_stub SceMotion_stub
     ScePower_stub SceRtc_stub SceSysmodule_stub SceTouch_stub)
 
 if (VITA_TRAINING)
