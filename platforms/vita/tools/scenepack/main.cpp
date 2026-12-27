@@ -3,6 +3,7 @@
  *
  *   scenepack <disc.iso | extracted disc folder> <stage> <room> <output.dvpk> [options]
  *     --time dawn|morning|day|evening|dusk|night   colours and sun position (day)
+ *     --measure 23,1,0                             start points that the viewer measures (first two)
  *     --no-compat                                  leave out the comparison mode
  *     --shaders <folder>                           also write the generated shaders as files
  *
@@ -41,6 +42,7 @@ struct Options {
     int room = 0;
     TimeOfDay time = Times[2];
     bool compat = true;
+    std::vector<int> measure;
 };
 
 /** Reads files of the disc, from the image or from a folder with its files. */
@@ -754,12 +756,25 @@ private:
             const View p = starts.sub(at, 0x20);
             mCameras.push_back({p.u16(28) & 0xFF,
                                 {p.f32(12), p.f32(16), p.f32(20)},
-                                float(p.s16(26)) * Pi / 32768.0f});
+                                float(p.s16(26)) * Pi / 32768.0f, 0});
         }
         std::sort(mCameras.begin(), mCameras.end(), [](const auto& a, const auto& b) { return a.point < b.point; });
         if (mCameras.empty()) {
             note("the room has no start point");
-            mCameras.push_back({0, {0, 200, 0}, 0});
+            mCameras.push_back({0, {0, 200, 0}, 0, 0});
+        }
+        std::vector<int> measure = mOptions.measure;
+        if (measure.empty()) {
+            for (size_t i = 0; i < mCameras.size() && i < 2; i++) {
+                measure.push_back(mCameras[i].point);
+            }
+        }
+        for (const int point : measure) {
+            const auto it = std::find_if(mCameras.begin(), mCameras.end(), [&](const auto& c) { return c.point == point; });
+            if (it == mCameras.end()) {
+                throw Error("the room has no start point " + std::to_string(point));
+            }
+            it->benchmark = 1;
         }
     }
 
@@ -809,6 +824,13 @@ Options parse(int argc, char** argv) {
         };
         if (a == "--no-compat") {
             o.compat = false;
+        } else if (a == "--measure") {
+            std::string list = value();
+            for (size_t at = 0; at < list.size();) {
+                size_t used = 0;
+                o.measure.push_back(std::stoi(list.substr(at), &used));
+                at += used + 1;
+            }
         } else if (a == "--shaders") {
             o.shaderFolder = value();
             std::filesystem::create_directories(o.shaderFolder);
@@ -827,7 +849,7 @@ Options parse(int argc, char** argv) {
     }
     if (plain.size() != 4) {
         throw Error("usage: scenepack <disc.iso | folder> <stage> <room> <output.dvpk> [--time day] "
-                    "[--no-compat] [--shaders <folder>]");
+                    "[--measure 0,1] [--no-compat] [--shaders <folder>]");
     }
     o.input = plain[0];
     o.stage = plain[1];

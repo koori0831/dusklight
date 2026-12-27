@@ -543,8 +543,7 @@ ShaderText vertexText(const std::vector<VertexInput>& inputs, const std::vector<
     text.cg = "struct Out {\n" + fields + "};\nOut main(" + arguments + ")\n{\n    Out o;\n" + body + "    return o;\n}\n";
     text.glsl = std::string(GlslPrelude) + globals + attributes + varyings + "struct Out {\n" + plain +
                 "};\nvoid main()\n{\n    Out o;\n" + body + copies +
-                // The clip volume of GXM is 0..w in depth, the one of GL is -w..w.
-                "    gl_Position = float4(o.pos.xy, o.pos.z * 2.0 - o.pos.w, o.pos.w);\n}\n";
+                "    gl_Position = o.pos;\n}\n";
     return text;
 }
 

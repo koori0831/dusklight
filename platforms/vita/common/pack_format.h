@@ -13,7 +13,7 @@
 namespace dusk::vita {
 
 constexpr uint32_t PackMagic = 0x4B505644;  // "DVPK"
-constexpr uint32_t PackVersion = 1;
+constexpr uint32_t PackVersion = 2;
 
 constexpr uint32_t PackMaxTextures = 8;   // texture units that a material can use
 constexpr uint32_t PackMaxTexGens = 8;
@@ -82,7 +82,7 @@ struct PackShader {
 };
 
 enum PackPass : uint8_t {
-    PackPassSky,          // camera-centred, drawn first
+    PackPassSky,          // camera-centred, behind everything
     PackPassOpaque,       // no blending, no discard: hidden-surface removal works fully
     PackPassAlphaTest,
     PackPassTranslucent,  // in the order of the original
@@ -98,7 +98,7 @@ struct PackSampler {
 
 /**
  * The shaders have only the constants they need, found by name:
- *   uMvp[4]        rows of model-view-projection, for positions as they are stored
+ *   uMvp[4]        rows of model-view-projection, for positions as they are stored; depth -w..w
  *   uFogRow        dot with the position gives the fog amount
  *   uLightDir[2], uLightCol[2], uAmbient, uMatColor
  *   uTexMtx[3 * n] rows, in the order of PackMaterial::texMtx
@@ -167,6 +167,7 @@ struct PackCamera {
     int32_t point;  // number of the player start point, as in a stage change
     float position[3];
     float yaw;  // radians, 0 looks along +Z
+    uint32_t benchmark;  // 1: one of the places that the viewer measures
 };
 
 struct PackEnvironment {

@@ -29,7 +29,7 @@ class Pack:
     def __init__(self, path):
         self.file = open(path, "rb").read()
         magic, version, size, _ = struct.unpack_from("<4I", self.file)
-        assert magic == 0x4B505644 and version == 1 and size == len(self.file), "not a scene pack"
+        assert magic == 0x4B505644 and version == 2 and size == len(self.file), "not a scene pack"
         for i, name in enumerate(SECTIONS):
             offset, length = struct.unpack_from("<2I", self.file, 48 + 8 * i)
             setattr(self, name + "_raw", self.file[offset:offset + length])
@@ -38,7 +38,7 @@ class Pack:
         self.layouts = [struct.unpack("<2I24B", r) for r in self.records("layouts", 32)]
         self.meshes = [struct.unpack("<8If6f", r) for r in self.records("meshes", 60)]
         self.clusters = [struct.unpack("<2I6f", r) for r in self.records("clusters", 32)]
-        self.cameras = [struct.unpack("<i4f", r) for r in self.records("cameras", 20)]
+        self.cameras = [struct.unpack("<i4fI", r) for r in self.records("cameras", 24)]
         self.materials = [self.material(r) for r in self.records("materials", self.MATERIAL.size)]
         e = struct.unpack("<%df" % (len(self.environment_raw) // 4), self.environment_raw)
         self.ambient = np.reshape(e[0:16], (4, 4))
@@ -183,7 +183,8 @@ def view_matrix(eye, yaw, pitch):
 
 def projection(fov, aspect, near, far):
     f = 1 / math.tan(math.radians(fov) / 2)
-    return np.array([[f / aspect, 0, 0, 0], [0, f, 0, 0], [0, 0, far / (near - far), near * far / (near - far)], [0, 0, -1, 0]])
+    return np.array([[f / aspect, 0, 0, 0], [0, f, 0, 0],
+                     [0, 0, (near + far) / (near - far), 2 * near * far / (near - far)], [0, 0, -1, 0]])
 
 
 def main():
@@ -194,7 +195,7 @@ def main():
     parser.add_argument("--camera", type=int, default=-1)
     parser.add_argument("--eye")
     parser.add_argument("--yaw", type=float)
-    parser.add_argument("--pitch", type=float, default=-8)
+    parser.add_argument("--pitch", type=float, default=-5)
     parser.add_argument("--compat", action="store_true")
     args = parser.parse_args()
     pack = Pack(args.pack)
@@ -237,7 +238,7 @@ def main():
     if args.eye:
         eye = np.array([float(v) for v in args.eye.split(",")])
     else:
-        eye = np.array(start[1:4]) + (-450 * math.sin(yaw), 260, -450 * math.cos(yaw))
+        eye = np.array(start[1:4]) + (0, 200, 0)
     view, project = view_matrix(eye, yaw, pitch), projection(60, WIDTH / HEIGHT, pack.near, pack.far)
     sky = np.eye(4)
     sky[:3, 3] = eye - (0, eye[1] * 0.09, 0)
