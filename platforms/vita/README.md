@@ -3,8 +3,8 @@
 A native PS Vita version of Dusklight, in two parts that will grow together:
 
 - The game, with a thin GX layer on SceGxm. It writes a short shader program for each state of the
-  GameCube's GPU, and keeps textures in the formats of the Vita. So far it runs up to the title screen in
-  an emulator, where only its logic can be tested. Not yet tested on a console.
+  GameCube's GPU, and keeps textures in the formats of the Vita. It starts and can be played on a
+  console, still below full speed.
 - A model renderer that talks to SceGxm directly: models, materials and textures are converted on a
   PC from the user's own disc, and nothing translates GX state while the game runs. So far it draws
   single rooms with their sky, to measure the approach on real hardware. It will replace the way
@@ -16,6 +16,7 @@ A native PS Vita version of Dusklight, in two parts that will grow together:
 | `tools/scenepack` | PC tool: one room of the disc to a scene pack |
 | `tools/packview` | PC check: draws a scene pack with OpenGL |
 | `tools/framereplay` | PC check: draws a frame that the game captured |
+| `tools/profile.py` | Lists the functions that took the time of the game |
 | `sceneviewer` | Vita app: draws scene packs and measures |
 | `game/gx` | The game's renderer |
 | `game/system` | What the desktop build gets from Aurora, SDL and Borealis: start, disc, input, sound, log |
@@ -32,13 +33,36 @@ but Abseil are only headers:
     cmake --build build/vita
 
 Install `dusklight_vita.vpk`, and copy your own disc image (`.iso`) to `ux0:data/dusklight_vita`. The
-console needs `ur0:data/libshacccg.suprx`, its own shader compiler. A new shader stops the picture for
-a moment the first time it is needed, and is then kept in `ux0:data/dusklight_vita/gxp`.
+console needs `ur0:data/libshacccg.suprx`, its own shader compiler. New shaders compile in the background:
+what needs one appears a moment later the first time. They are kept in `ux0:data/dusklight_vita/gxp`, and
+those in the folder `gxp` of the package come first.
 
 Cross is A, Square B, Circle X, Triangle Y, SELECT Z, and START, L and R are what they were.
 
-`ux0:data/dusklight_vita/dusklight.log` tells what happened, with the times of a frame every ten seconds. A file
-with the name `verbose` next to it adds the reports of the game itself.
+### How it uses the console
+
+| Core | Thread |
+| --- | --- |
+| 0 | The game. It writes GX commands to a buffer, and meets the drawing thread once a frame, at `GXDrawDone` |
+| 1 | Drawing: reads the commands and talks to SceGxm |
+| 2 | Sound |
+| any | Files, unpacking, and the shader compiler with the lowest priority |
+
+Display lists of static shapes become indexed meshes in GPU memory the first time they are drawn
+(`game/gx/mesh.cpp`). The disc image is read 128 KiB at a time (`game/system/nod.cpp`).
+
+### What it reports
+
+`ux0:data/dusklight_vita/dusklight.log` tells what happened. Every 300 frames it adds the time of a frame on
+both cores and the GPU, the parts of the game that took the most, and how many draws, meshes and shaders
+there were. A file with the name `verbose` next to it adds the reports of the game itself.
+
+A file `tour.txt` makes the game visit places by itself, to compare two builds at the same spots.
+`game/system/tour.cpp` describes the format.
+
+A build with `-DVITA_SAMPLER=ON` looks at the game and the drawing thread every 4 ms and writes where they are
+to `profile.bin`. `tools/profile.py` turns it into a list of functions, with the ELF file of the same
+build. If the game ends with the first samples, the next start leaves the threads alone.
 
 With `-DVITA_CAPTURE=ON` the game writes every 300th frame to `ux0:data/dusklight_vita/frames`, or every
 n-th with the number n in the file `period` there. `tools/framereplay/framereplay.py` draws such a file on a

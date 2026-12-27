@@ -6,6 +6,9 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
 #include "d/d_s_play.h"
+#if TARGET_VITA
+#include "dusk/logging.h"
+#endif
 #include "JSystem/JUtility/JUTConsole.h"
 #include "JSystem/JUtility/JUTGamePad.h"
 #include "SSystem/SComponent/c_counter.h"
@@ -1658,10 +1661,25 @@ static int dScnPly_Create(scene_class* i_this) {
     };
 
     dScnPly_c* a_this = (dScnPly_c*)i_this;
+    #if TARGET_VITA
+    static u32 start_tick;
+    if (a_this->field_0x1c4.id == 0) {
+        start_tick = OSGetTick();
+    }
+    #endif
+
     int phase_state = dComLbG_PhaseHandler(&a_this->field_0x1c4, l_method, a_this);
 
     #if TARGET_PC
     autoSaved = FALSE;
+    #endif
+
+    #if TARGET_VITA
+    if (phase_state == cPhs_COMPLEATE_e) {
+        DuskLog.info("Scene {} room {}: loaded in {} ms", dComIfGp_getStartStageName(),
+                     (int)dComIfGp_getStartStageRoomNo(),
+                     (u32)OSTicksToMilliseconds(OSGetTick() - start_tick));
+    }
     #endif
 
     return phase_state;

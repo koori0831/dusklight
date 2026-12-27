@@ -1,6 +1,7 @@
 #include "sampler.hpp"
 
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -38,6 +39,7 @@ constexpr aurora::Module Log{"sampler"};
 constexpr uint32_t Period = 4000;  // microseconds
 constexpr uint32_t MostThreads = 4, Callers = 6, StackWords = 400;
 constexpr uint32_t BufferSamples = 4096, MostBytes = 48 * 1024 * 1024;
+constexpr uint32_t TrialRounds = 2500;
 constexpr int Priority = 0x44, StackBytes = 32 * 1024;
 constexpr SceUInt VirtualMachineThread = 0x04000000;  // attribute of threads that another one may stop
 
@@ -48,6 +50,7 @@ struct Sample {
 };
 
 std::array<std::atomic<SceUID>, MostThreads> s_threads{};
+std::array<uint32_t, MostThreads> s_stackEnds{};
 uint32_t s_textStart = 0, s_textEnd = 0;
 
 bool is_code(uint32_t address) {
@@ -71,7 +74,7 @@ bool follows_call(uint32_t address) {
 }
 
 /** Below zero if the console does not allow it. */
-int take_sample(SceUID thread, Sample& sample) {
+int take_sample(SceUID thread, uint32_t stackEnd, Sample& sample) {
     if (const int error = sceKernelSuspendThreadForVM(thread); error < 0) {
         return error;
     }
@@ -87,8 +90,8 @@ int take_sample(SceUID thread, Sample& sample) {
         if (follows_call(registers.reg[14])) {
             sample.callers[count++] = registers.reg[14];
         }
-        const uint32_t bottom = registers.reg[13], top = std::max(registers.stackBottom, registers.stackTop);
-        const uint32_t words = bottom < top ? std::min((top - bottom) / 4, StackWords) : 0;
+        const uint32_t bottom = registers.reg[13];
+        const uint32_t words = bottom < stackEnd ? std::min((stackEnd - bottom) / 4, StackWords) : 0;
         const auto* const stack = reinterpret_cast<const uint32_t*>(uintptr_t(bottom & ~3u));
         for (uint32_t i = 0; i < words && count < Callers; i++) {
             if (follows_call(stack[i]) && (count == 0 || sample.callers[count - 1] != stack[i])) {
@@ -100,7 +103,32 @@ int take_sample(SceUID thread, Sample& sample) {
     return result;
 }
 
+/**
+ * Stopping threads is not proven on every console. While this file is there, the first samples have
+ * not gone well yet: the next start finds it and leaves the threads alone.
+ */
+std::string trial_file() {
+    return std::string(vita::DataFolder) + "/profile.trial";
+}
+
+bool begin_trial() {
+    SceIoStat stat{};
+    if (sceIoGetstat(trial_file().c_str(), &stat) >= 0) {
+        Log.info("No samples: the last start ended with the first of them. Delete {} to try again", trial_file());
+        return false;
+    }
+    const SceUID file = sceIoOpen(trial_file().c_str(), SCE_O_WRONLY | SCE_O_CREAT, 0666);
+    if (file < 0) {
+        return false;
+    }
+    sceIoClose(file);
+    return true;
+}
+
 int sampler_thread(SceSize, void*) {
+    if (!begin_trial()) {
+        return 0;
+    }
     SceKernelModuleInfo module{};
     module.size = sizeof module;
     sceKernelGetModuleInfo(sceKernelGetModuleIdByAddr(reinterpret_cast<void*>(sampler_thread)), &module);
@@ -113,16 +141,19 @@ int sampler_thread(SceSize, void*) {
     std::vector<Sample> samples;
     samples.reserve(BufferSamples);
     samples.push_back({s_textStart, s_textEnd, {}});
-    uint32_t written = 0;
+    uint32_t written = 0, rounds = 0;
     while (written < MostBytes) {
         sceKernelDelayThread(Period);
+        if (++rounds == TrialRounds) {
+            sceIoRemove(trial_file().c_str());
+        }
         for (uint32_t i = 0; i < MostThreads; i++) {
             const SceUID thread = s_threads[i].load();
             if (thread == 0) {
                 continue;
             }
             Sample sample{uint32_t(sceKernelGetProcessTimeWide() / 1000) << 2 | i, 0, {}};
-            if (const int error = take_sample(thread, sample); error < 0) {
+            if (const int error = take_sample(thread, s_stackEnds[i], sample); error < 0) {
                 Log.info("Cannot look at thread {}: 0x{:08X}", i, uint32_t(error));
                 s_threads[i] = 0;
                 continue;
@@ -150,6 +181,10 @@ SceUID vita::create_game_thread(const char* name, SceKernelThreadEntry entry, in
     if (thread < 0) {
         Log.info("No thread that we may look at: 0x{:08X}", uint32_t(thread));
     } else if (s_count < MostThreads) {
+        SceKernelThreadInfo info{};
+        info.size = sizeof info;
+        sceKernelGetThreadInfo(thread, &info);
+        s_stackEnds[s_count] = uint32_t(reinterpret_cast<uintptr_t>(info.stack)) + info.stackSize;
         s_threads[s_count++] = thread;
         if (s_count == 1) {
             const SceUID sampler = sceKernelCreateThread("sampler", sampler_thread, Priority, StackBytes, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
