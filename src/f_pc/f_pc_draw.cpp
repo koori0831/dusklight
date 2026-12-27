@@ -9,6 +9,10 @@
 #include "f_pc/f_pc_node.h"
 #include "f_pc/f_pc_pause.h"
 
+#if TARGET_VITA
+#include <vita/profile.hpp>
+#endif
+
 #if TARGET_PC
 #include "dusk/logging.h"
 #endif
@@ -18,6 +22,9 @@ int fpcDw_Execute(base_process_class* i_proc) {
         layer_class* save_layer;
         int ret;
         process_method_func draw_func;
+#if TARGET_VITA
+        VITA_PROCESS_ZONE(i_proc->profname, true);
+#endif
     
         save_layer = fpcLy_CurrentLayer();
         if (fpcBs_Is_JustOfType(g_fpcLf_type, i_proc->subtype)) {

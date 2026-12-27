@@ -7,11 +7,159 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "SSystem/SComponent/c_bg_s_shdw_draw.h"
 #include "SSystem/SComponent/c_m2d.h"
 
 #define MAX_DRAW_BIT 0x200
+
+#if TARGET_VITA
+namespace {
+// The triangles of a map that a box touches, in the order in which the search of the original game
+// meets them. A shadow asks for nearly the same box every frame, and a few casters of the cutscenes
+// are so large that their box holds the whole map, so the last answers are kept.
+class TouchedTriangles {
+public:
+    // The box counts from the corner of the map, and holds its last unit as well.
+    struct Box {
+        int min[3];
+        int max[3];
+    };
+
+    static const std::vector<u16>& find(const KC_Header* head, const Box& box) {
+        static TouchedTriangles answers[ANSWER_NUM];
+        static u32 clock;
+        clock++;
+
+        TouchedTriangles* oldest = &answers[0];
+        for (TouchedTriangles& answer : answers) {
+            if (answer.holds(head, box)) {
+                answer.mUsed = clock;
+                return answer.mTriangles;
+            }
+            if (answer.mUsed < oldest->mUsed) {
+                oldest = &answer;
+            }
+        }
+        oldest->mUsed = clock;
+        oldest->search(head, box);
+        return oldest->mTriangles;
+    }
+
+    // Called for every map that is loaded, because a map can take the address of an older one.
+    static void forgetAll() { sLoads++; }
+
+private:
+    // A block that is not divided further, and where the original search meets it first.
+    struct Block {
+        u64 order;
+        const BE(u16)* list;
+        bool operator<(const Block& other) const { return order < other.order; }
+    };
+
+    // Boxes that end in the same blocks touch the same triangles.
+    bool holds(const KC_Header* head, const Box& box) const {
+        if (head != mHead || mLoad != sLoads) {
+            return false;
+        }
+        for (int i = 0; i < 3; i++) {
+            if ((box.min[i] ^ mBox.min[i]) >> mSmallest != 0 ||
+                (box.max[i] ^ mBox.max[i]) >> mSmallest != 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void search(const KC_Header* head, const Box& box) {
+        mHead = head;
+        mLoad = sLoads;
+        mBox = box;
+
+        const u32 shift = head->m_block_width_shift;
+        mSmallest = shift;
+
+        static std::vector<Block> blocks;
+        blocks.clear();
+        const uintptr_t root = (uintptr_t)(BE(u32)*)head->m_block_data;
+        for (int z = box.min[2] >> shift; z <= box.max[2] >> shift; z++) {
+            for (int y = box.min[1] >> shift; y <= box.max[1] >> shift; y++) {
+                for (int x = box.min[0] >> shift; x <= box.max[0] >> shift; x++) {
+                    const u32 index = (u32)z << head->m_area_xy_blocks_shift |
+                                      (u32)y << head->m_area_x_blocks_shift | (u32)x;
+                    collect(root, index, shift, x << shift, y << shift, z << shift, blocks);
+                }
+            }
+        }
+        std::sort(blocks.begin(), blocks.end());
+
+        mTriangles.clear();
+        u32 found[MAX_DRAW_BIT] = {};
+        const BE(u16)* last = NULL;
+        for (const Block& block : blocks) {
+            if (block.list == last) {
+                continue;
+            }
+            last = block.list;
+            for (const BE(u16)* entry = block.list; *entry != 0; entry++) {
+                const u32 index = *entry;
+                u32& word = found[index >> 5 & (MAX_DRAW_BIT - 1)];
+                const u32 bit = 1 << (index & 0x1f);
+                if ((word & bit) == 0) {
+                    word |= bit;
+                    mTriangles.push_back(index);
+                }
+            }
+        }
+    }
+
+    void collect(uintptr_t node, u32 index, u32 shift, int x, int y, int z,
+                 std::vector<Block>& blocks) {
+        const int offset = ((const BE(u32)*)node)[index];
+        if (offset >= 0) {
+            node += offset;
+            shift--;
+            const int size = 1 << shift;
+            const int first_x = mBox.min[0] >= x + size, last_x = mBox.max[0] >= x + size;
+            const int first_y = mBox.min[1] >= y + size, last_y = mBox.max[1] >= y + size;
+            const int first_z = mBox.min[2] >= z + size, last_z = mBox.max[2] >= z + size;
+            for (int k = first_z; k <= last_z; k++) {
+                for (int j = first_y; j <= last_y; j++) {
+                    for (int i = first_x; i <= last_x; i++) {
+                        collect(node, k << 2 | j << 1 | i, shift, x + (i << shift),
+                                y + (j << shift), z + (k << shift), blocks);
+                    }
+                }
+            }
+            return;
+        }
+
+        mSmallest = std::min(mSmallest, shift);
+        // The first number of a list is not a triangle.
+        const BE(u16)* list = (const BE(u16)*)(node + (offset & 0x7fffffff)) + 1;
+        if (*list != 0) {
+            const u64 order = (u64)std::max(z, mBox.min[2]) << 42 |
+                              (u64)std::max(y, mBox.min[1]) << 21 | (u64)std::max(x, mBox.min[0]);
+            blocks.push_back({order, list});
+        }
+    }
+
+    static const int ANSWER_NUM = 8;
+    static u32 sLoads;
+
+    const KC_Header* mHead = NULL;
+    u32 mLoad = 0;
+    u32 mUsed = 0;
+    u32 mSmallest = 0;
+    Box mBox = {};
+    std::vector<u16> mTriangles;
+};
+
+u32 TouchedTriangles::sLoads;
+}  // namespace
+#endif
 
 dBgWKCol::dBgWKCol() {
     m_pkc_head = NULL;
@@ -61,6 +209,9 @@ void dBgWKCol::create(void* pprism, void* plc) {
 
     ClrDBgWBase();
     m_pkc_head = (KC_Header*)pprism;
+#if TARGET_VITA
+    TouchedTriangles::forgetAll();
+#endif
 
     u32 poly_num = ((uintptr_t)(u16*)m_pkc_head->m_block_data - (uintptr_t)(u16*)m_pkc_head->m_prism_data) / 0xC;
     poly_num++;
@@ -635,6 +786,89 @@ bool dBgWKCol::GroundCross(cBgS_GndChk* i_chk) {
     return var_r24;
 }
 
+#if TARGET_VITA
+// The same search as below. It asks first what rules out most triangles with the fewest reads:
+// where the triangle faces, then on which side of it the caster is, and only then builds corners.
+void dBgWKCol::ShdwDraw(cBgS_ShdwDraw* param_0) {
+    const KC_Header* head = m_pkc_head;
+
+    cXyz min;
+    cXyz max;
+    PSVECSubtract(param_0->GetBndP()->GetMinP(), &head->m_area_min_pos, &min);
+    PSVECSubtract(param_0->GetBndP()->GetMaxP(), &head->m_area_min_pos, &max);
+
+    const f32 first[3] = {min.x - 1.0f, min.y - 1.0f, min.z - 1.0f};
+    const f32 last[3] = {max.x + 1.0f, max.y + 1.0f, max.z + 1.0f};
+    const int end[3] = {(int)~head->m_area_x_width_mask, (int)~head->m_area_y_width_mask,
+                        (int)~head->m_area_z_width_mask};
+    TouchedTriangles::Box box;
+    for (int i = 0; i < 3; i++) {
+        box.min[i] = first[i] > 0.0f ? (int)first[i] : 0;
+        box.max[i] = last[i] < (f32)end[i] ? (int)last[i] : end[i];
+        if (box.min[i] >= box.max[i]) {
+            return;
+        }
+    }
+
+    const KC_PrismData* prisms = head->m_prism_data;
+    const Vec* positions = head->m_pos_data;
+    const Vec* normals = head->m_nrm_data;
+    const cXyz* light = param_0->mLight;
+    const cXyz* caster = param_0->mCaster;
+
+    for (const u16 index : TouchedTriangles::find(head, box)) {
+        const KC_PrismData& prism = prisms[index];
+        const Vec& normal = normals[prism.fnrm_i];
+        // The callback decides. The margins only keep rounding from deciding here.
+        if (light != NULL &&
+            light->x * normal.x + light->y * normal.y + light->z * normal.z > -0.199f)
+        {
+            continue;
+        }
+
+        const Vec& corner = positions[prism.pos_i];
+        if (caster != NULL &&
+            normal.x * (caster->x - corner.x) + normal.y * (caster->y - corner.y) +
+                    normal.z * (caster->z - corner.z) < -91.0f)
+        {
+            continue;
+        }
+
+        dBgPc code;
+        getPolyCode(index, &code);
+        if (ChkShdwDrawThrough(&code)) {
+            continue;
+        }
+
+        const Vec& edge3 = normals[prism.enrm3_i];
+        const f32 height = prism.height;
+
+        Vec corners[3];
+        corners[0] = corner;
+
+        Vec side;
+        VECCrossProduct(&normal, &normals[prism.enrm1_i], &side);
+        f32 dot = VECDotProduct(&side, &edge3);
+        if (cM3d_IsZero(dot)) {
+            continue;
+        }
+        VECScale(&side, &side, height / dot);
+        VECAdd(&side, &corner, &corners[2]);
+
+        VECCrossProduct(&normals[prism.enrm2_i], &normal, &side);
+        dot = VECDotProduct(&side, &edge3);
+        if (cM3d_IsZero(dot)) {
+            continue;
+        }
+        VECScale(&side, &side, height / dot);
+        VECAdd(&side, &corner, &corners[1]);
+
+        cM3dGPla plane;
+        plane.SetupNP(normal, corner);
+        (param_0->mCallbackFun)(param_0, (cBgD_Vtx_t*)&corners, 0, 1, 2, &plane);
+    }
+}
+#else
 void dBgWKCol::ShdwDraw(cBgS_ShdwDraw* param_0) {
     cM3dGAab* bnd_spAC = param_0->GetBndP();
     cXyz* minP_spA8 = bnd_spAC->GetMinP();
@@ -870,7 +1104,7 @@ void dBgWKCol::ShdwDraw(cBgS_ShdwDraw* param_0) {
         }
     }
 }
-
+#endif
 
 bool dBgWKCol::ChkShdwDrawThrough(dBgPc* pcode) {
     if (pcode->getShdwThrough()) {

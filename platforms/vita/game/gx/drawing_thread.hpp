@@ -1,0 +1,29 @@
+#pragma once
+/**
+ * The thread that reads the command stream of the game. All of SceGxm is called from there. What it
+ * reads from the memory of the game has to stay as it is until GXDrawDone, as on the GameCube.
+ */
+#include <dolphin/gx/GXAurora.h>
+
+#include <cstdint>
+
+namespace vita::gx {
+
+/** Commands of our own in the stream, behind the prefix of those that Aurora adds. */
+constexpr uint8_t CommandPrefix = GX_AURORA;
+constexpr uint16_t RunCommand = 0x7F01;   // u32: address of a function without arguments
+constexpr uint16_t ShapeCommand = 0x7F02; // u32: address, u32: size, u32: number of a list of draws, see shape_list.hpp
+
+void start_drawing_thread();
+
+/** Runs a function there once everything before it in the stream is done. Does not wait. */
+void run_on_drawing_thread(void (*function)()) noexcept;
+
+void wait_for_drawing_thread() noexcept;
+
+/** Microseconds since the last call that the drawing thread waited for the game. */
+uint32_t take_drawing_idle_time() noexcept;
+/** Microseconds since the last call that the game waited for the drawing thread. */
+uint32_t take_drawing_wait_time() noexcept;
+
+}  // namespace vita::gx

@@ -1,6 +1,9 @@
 #include "JSystem/JSystem.h"  // IWYU pragma: keep
 
 #include "JSystem/JFramework/JFWDisplay.h"
+#if TARGET_VITA
+#include <vita/profile.hpp>
+#endif
 #include "JSystem/J2DGraph/J2DOrthoGraph.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JUtility/JUTAssert.h"
@@ -395,6 +398,9 @@ static void waitForTick(u32 p1, u16 p2) {
     }
 
     ZoneScopedC(tracy::Color::DimGray);
+#if TARGET_VITA
+    VITA_ZONE("idle");
+#endif
 #endif
 
     if (p1 != 0) {

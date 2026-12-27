@@ -259,6 +259,61 @@ void vertex_fog(float* out) {
     out[3] = fog.c;
 }
 
+bool is_black(const Vec4<float>& color) {
+    return color[0] == 0 && color[1] == 0 && color[2] == 0 && color[3] == 0;
+}
+
+void light_rows(float* rows, const DrawState& state) {
+    const uint32_t places = state.vertex.lightGroups * LightGroup;
+    for (uint32_t i = 0; i < places; i++) {
+        float* const column = rows + i / LightGroup * LightRows * 4 + i % LightGroup;
+        const auto put = [&](uint32_t row, const Vec4<float>& value) {
+            for (uint32_t c = 0; c < 3; c++) {
+                column[4 * (row + c)] = value[c];
+            }
+        };
+        if (i >= state.lightCount) {
+            for (uint32_t row = 0; row < LightRows; row++) {
+                column[4 * row] = row == LightDistance ? 1 : 0;
+            }
+            continue;
+        }
+        const Light& light = g_gxState.lights[state.lightMap[i]];
+        put(LightPosition, light.pos);
+        put(LightDirection, light.dir);
+        put(LightAngle, light.cosAtt);
+        put(LightDistance, light.distAtt);
+    }
+}
+
+void light_colors(float* rows, const DrawState& state) {
+    const uint32_t places = state.vertex.lightGroups * LightGroup;
+    for (uint32_t i = 0; i < places; i++) {
+        for (uint32_t channel = 0; channel < 2; channel++) {
+            float* const column = rows + (i / LightGroup * LightColorRows + 4 * channel) * 4 + i % LightGroup;
+            const Light* const light = i < state.lightCount ? &g_gxState.lights[state.lightMap[i]] : nullptr;
+            for (uint32_t c = 0; c < 4; c++) {
+                const uint32_t mask = c < 3 ? state.lightMask[channel] : state.lightAlphaMask[channel];
+                column[4 * c] = light != nullptr && (mask >> i & 1) != 0 ? light->color[c] : 0;
+            }
+        }
+    }
+}
+
+/** Bit n: register n holds a value that a colour cannot have. */
+uint8_t wide_registers() {
+    uint8_t result = 0;
+    for (uint32_t i = 0; i < MaxTevRegs; i++) {
+        const Vec4<float>& r = g_gxState.colorRegs[i];
+        for (int c = 0; c < 4; c++) {
+            if (r[c] < 0 || r[c] > 1) {
+                result |= uint8_t(1u << i);
+            }
+        }
+    }
+    return result;
+}
+
 }  // namespace
 
 void build_fragment_state(DrawState& state) noexcept {
@@ -288,14 +343,7 @@ void build_fragment_state(DrawState& state) noexcept {
     for (uint32_t i = 0; i < k.stages; i++) {
         build_stage(state, i, chained);
     }
-    for (uint32_t i = 0; i < MaxTevRegs; i++) {
-        const Vec4<float>& r = g_gxState.colorRegs[i];
-        for (int c = 0; c < 4; c++) {
-            if (r[c] < 0 || r[c] > 1) {
-                k.wideRegs |= uint8_t(1u << i);
-            }
-        }
-    }
+    k.wideRegs = wide_registers();
     if (tests) {
         k.alphaOp = uint8_t(test.op);
         k.alphaCompare = {uint8_t(test.comp0), uint8_t(test.comp1)};
@@ -305,6 +353,13 @@ void build_fragment_state(DrawState& state) noexcept {
         k.fog = uint8_t(uint32_t(g_gxState.fog.type) & 7);
         k.fogCoord = k.fog == 0 ? 0 : state.coordCount < MaxCoords ? 7 : 8;
         k.constantAlpha = hasAlpha && g_gxState.dstAlpha != UINT32_MAX;
+    }
+}
+
+void update_fragment_state(DrawState& state) noexcept {
+    // Without colours the registers do not count, see above.
+    if (state.writesColor || bool(g_gxState.alphaCompare)) {
+        state.fragment.wideRegs = wide_registers();
     }
 }
 
@@ -333,9 +388,10 @@ void build_vertex_state(DrawState& state) noexcept {
         }
     }
 
-    // The lights that shine on any channel in use, without gaps.
+    // The lights that shine on any channel in use, without gaps and without those that are off.
     const uint32_t channels = k.channels | k.innerChannels;
     uint32_t lights = 0;
+    std::array<uint32_t, 4> masks{};
     bool needsNormal = false, needsBasis = false;
     for (uint32_t i = 0; i < 4; i++) {
         const ColorChannelConfig& c = g_gxState.colorChannelConfig[i];
@@ -347,33 +403,31 @@ void build_vertex_state(DrawState& state) noexcept {
         if (c.lightingEnabled) {
             out.lit = 1;
             out.vertexAmbient = c.ambSrc == GX_SRC_VTX;
-            const uint32_t mask = uint32_t(g_gxState.colorChannelState[i].lightMask.to_ulong());
-            if (mask != 0) {
-                lights |= mask;
+            masks[i] = uint32_t(g_gxState.colorChannelState[i].lightMask.to_ulong());
+            if (masks[i] != 0) {
+                lights |= masks[i];
+                out.shines = 1;
                 out.attenuation = uint8_t(c.attnFn);
                 out.diffuse = uint8_t(c.diffFn);
                 needsNormal |= c.diffFn != GX_DF_NONE || c.attnFn == GX_AF_SPEC;
             }
         }
     }
-    std::array<uint8_t, MaxLights> place{};
+    state.lightCount = 0;
+    state.lightMask = state.lightAlphaMask = {};
     for (uint32_t l = 0; l < MaxLights; l++) {
-        if (lights >> l & 1) {
-            place[l] = k.lights;
-            state.lightMap[k.lights++] = uint8_t(l);
-        }
-    }
-    for (uint32_t i = 0; i < 4; i++) {
-        if (k.channel[i].lit == 0) {
+        if ((lights >> l & 1) == 0 || is_black(g_gxState.lights[l].color)) {
             continue;
         }
-        const uint32_t mask = uint32_t(g_gxState.colorChannelState[i].lightMask.to_ulong());
-        for (uint32_t l = 0; l < MaxLights; l++) {
-            if (mask >> l & 1) {
-                k.channel[i].lights |= uint8_t(1u << place[l]);
-            }
+        const uint32_t place = state.lightCount++;
+        state.lightMap[place] = uint8_t(l);
+        for (uint32_t i = 0; i < 2; i++) {
+            state.lightMask[i] |= uint8_t((masks[i] >> l & 1) << place);
+            state.lightAlphaMask[i] |= uint8_t((masks[i + 2] >> l & 1) << place);
         }
     }
+    // At least one: a light that goes out must not lead to another program.
+    k.lightGroups = lights == 0 ? 0 : state.lightCount > LightGroup ? 2 : 1;
 
     const auto usesColor = [&](uint32_t channel) {
         const ChannelKey &rgb = k.channel[channel], &a = k.channel[channel + 2];
@@ -444,9 +498,10 @@ const float* uniform_values(const UniformUse& use, const DrawState& state, Unifo
         }
         return scratch;
     case Uniform::Light:
-        for (uint32_t i = 0; i < state.vertex.lights; i++) {
-            std::memcpy(scratch + 20 * i, &g_gxState.lights[state.lightMap[i]], sizeof(Light));
-        }
+        light_rows(scratch, state);
+        return scratch;
+    case Uniform::LightColor:
+        light_colors(scratch, state);
         return scratch;
     case Uniform::VertexFog:
         vertex_fog(scratch);

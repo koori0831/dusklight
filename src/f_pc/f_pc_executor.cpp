@@ -10,6 +10,10 @@
 #include "f_pc/f_pc_pause.h"
 #include "f_pc/f_pc_searcher.h"
 
+#if TARGET_VITA
+#include <vita/profile.hpp>
+#endif
+
 base_process_class* fpcEx_Search(fpcLyIt_JudgeFunc i_judgeFunc, void* i_data) {
     return (base_process_class*)fpcLyIt_AllJudge(i_judgeFunc, i_data);
 }
@@ -33,6 +37,9 @@ int fpcEx_Execute(base_process_class* i_proc) {
     if (i_proc->state.init_state != 2 || fpcPause_IsEnable(i_proc, 1) == TRUE)
         return 0;
 
+#if TARGET_VITA
+    VITA_PROCESS_ZONE(i_proc->profname, false);
+#endif
     return fpcBs_Execute(i_proc);
 }
 

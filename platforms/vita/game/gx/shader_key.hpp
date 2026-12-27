@@ -11,6 +11,7 @@
 namespace vita::gx {
 
 constexpr uint32_t MaxStages = 16, MaxUnits = 8, MaxCoords = 8, MaxLights = 8, MaxIndirect = 4;
+constexpr uint32_t LightGroup = 4;  // lights that a vertex program works on at once
 constexpr uint8_t None = 0xFF;
 
 /** The numbers are those of the GX enums. */
@@ -58,7 +59,7 @@ struct ChannelKey {
     uint8_t lit;
     uint8_t vertexMaterial, vertexAmbient;  // the colour comes from the vertex and not from a register
     uint8_t diffuse, attenuation;           // GXDiffuseFn, GXAttnFn
-    uint8_t lights;                         // bits of the lights that are on, counted without gaps
+    uint8_t shines;                         // there are lights for it
 };
 
 struct VertexKey {
@@ -67,7 +68,7 @@ struct VertexKey {
     uint8_t uvs;          // bit n: texture coordinate n is an input
     uint8_t channels;     // bit n: channel n is an output
     uint8_t innerChannels;  // bit n: only a texture coordinate uses it
-    uint8_t lights;
+    uint8_t lightGroups;  // of four lights
     uint8_t coords;
     uint8_t fog;          // 0: none, 1: perspective, 2: orthographic
     uint8_t fogCoord;     // as in FragmentKey

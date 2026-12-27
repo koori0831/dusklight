@@ -36,10 +36,12 @@
 
 #include <aurora/aurora.h>
 #include <aurora/dvd.h>
+#include <vita/profile.hpp>
 
 #include <psp2/io/dirent.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include <algorithm>
 #include <string>
@@ -48,11 +50,11 @@
 #include "../gx/renderer.hpp"
 #include "host.hpp"
 #include "log.hpp"
+#include "sampler.hpp"
 
 // Memory for malloc: the game's own heaps (see host.cpp), and everything that Aurora and the C++
 // library allocate. Textures and the buffers of the GPU come from separate memory.
 unsigned int _newlib_heap_size_user = 144 * 1024 * 1024;
-unsigned int sceUserMainThreadStackSize = 1024 * 1024;
 /** Threads made with std::thread. The library's own default is 32 KiB. */
 unsigned int _pthread_stack_default_user = 256 * 1024;
 
@@ -189,9 +191,9 @@ u8 OSGetLanguage() {
     return s_language;
 }
 
-int main() {
-    vita::start_host();
+namespace {
 
+int game_thread(SceSize, void*) {
     dusk::OSReportReallyForceEnable = file_exists(std::string(vita::DataFolder) + VerboseFile);
 
     dusk::registerSettings();
@@ -227,8 +229,23 @@ int main() {
             run_frame();
             vita::gx::add_idle_time(static_cast<uint64_t>((100 - dusk::frameUsagePct) / 100 * dusk::game_clock::kSimPeriod * 1000000));
             aurora_end_frame();
+            vita::profile::count_frame();
         }
     }
     sceKernelExitProcess(0);
+    return 0;
+}
+
+}  // namespace
+
+/** The game has a core for itself. Threads that load and unpack files come after it, on the others. */
+int main() {
+    vita::start_host();
+    constexpr int Priority = 0x10000100 - 8, StackBytes = 1024 * 1024;
+    const SceUID thread = vita::create_game_thread("game", game_thread, Priority, StackBytes, SCE_KERNEL_CPU_MASK_USER_0);
+    if (thread < 0 || sceKernelStartThread(thread, 0, nullptr) < 0) {
+        DuskLog.fatal("Could not start the thread of the game");
+    }
+    sceKernelWaitThreadEnd(thread, nullptr, nullptr);
     return 0;
 }

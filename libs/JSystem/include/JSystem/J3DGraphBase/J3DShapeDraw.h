@@ -22,11 +22,18 @@ public:
 
     u8* getDisplayList() const { return (u8*)mDisplayList; }
     u32 getDisplayListSize() const { return mDisplayListSize; }
+#if TARGET_VITA
+    void setDisplayListSize(u32 size);
+#else
     void setDisplayListSize(u32 size) { mDisplayListSize = size; }
+#endif
 
 private:
     /* 0x04 */ u32 mDisplayListSize;
     /* 0x08 */ void* mDisplayList;
+#if TARGET_VITA
+    u32 mNumber;  // of the content, see vita/shape_list.hpp
+#endif
 };
 
 #endif /* J3DSHAPEDRAW_H */

@@ -1,6 +1,7 @@
 #include "device.hpp"
 
 #include <psp2/display.h>
+#include <psp2/kernel/processmgr.h>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 
 #include "capture.hpp"
 #include "draw.hpp"
+#include "gpu_clock.hpp"
 #include "gfx/depth_peek.hpp"
 #include "gfx/recording.hpp"
 #include "gfx/tex_copy_conv.hpp"
@@ -46,15 +48,17 @@ GpuPool s_textures("textures", PoolBlockBytes);
 // ---------------------------------------------------------------------------------------------
 // Frames
 
-volatile unsigned int* s_notifications = nullptr;
 std::array<GpuBlock, DisplayBuffers> s_display;
 std::array<SceGxmSyncObject*, DisplayBuffers> s_sync{};
 uint32_t s_back = 0, s_front = 0;
 uint32_t s_frame = 0;
 bool s_frameActive = false;
+uint32_t s_gpuWait = 0;  // microseconds
+
+SceGxmNotification s_lastScene{};  // the latest that the GPU got
 
 struct FrameSlot {
-    uint32_t frame = 0;                 // the last one that used it
+    SceGxmNotification done{};          // for the last scene of the last frame that used it
     std::vector<uint8_t*> chunks;       // vertices and indices
     std::vector<uint8_t*> released;     // textures to free once this frame is done
 };
@@ -98,6 +102,7 @@ struct Target {
     uint32_t width = 0, height = 0, stride = 0;  // in pixels
     uint8_t* pixels = nullptr;
     uint8_t* depth = nullptr;
+    uint8_t* stencil = nullptr;  // only for draw_mask: GXM refuses a stencil test without it
     SceGxmSyncObject* sync = nullptr;
     bool depthStored = false;  // a scene left its depth in the memory
     float backgroundDepth = 1;
@@ -266,6 +271,11 @@ void draw_clear(Target& target, const Clear& clear) {
     }
 }
 
+/** Pixels of a depth surface, which is made of whole tiles. */
+uint32_t depth_pixels(uint32_t width, uint32_t height) {
+    return ((width + TileSize - 1) & ~(TileSize - 1)) * ((height + TileSize - 1) & ~(TileSize - 1));
+}
+
 bool begin_scene(Target& target, bool withDepth) {
     const SceGxmRenderTarget* renderTarget = render_target(target.width, target.height);
     if (renderTarget == nullptr ||
@@ -277,8 +287,8 @@ bool begin_scene(Target& target, bool withDepth) {
     }
     if (withDepth) {
         const uint32_t stride = (target.width + TileSize - 1) & ~(TileSize - 1);
-        if (!check(sceGxmDepthStencilSurfaceInit(&target.depthSurface, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32,
-                                                 SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, stride, target.depth, nullptr),
+        if (!check(sceGxmDepthStencilSurfaceInit(&target.depthSurface, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8,
+                                                 SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, stride, target.depth, target.stencil),
                    "sceGxmDepthStencilSurfaceInit")) {
             return false;
         }
@@ -308,9 +318,17 @@ bool begin_scene(Target& target, bool withDepth) {
     return true;
 }
 
-void end_scene(const SceGxmNotification* done = nullptr) {
+void kick_scene() {
+    const SceGxmNotification done = scene_done();
+    if (check(sceGxmEndScene(s_context, nullptr, &done), "sceGxmEndScene")) {
+        scene_kicked();
+        s_lastScene = done;
+    }
+}
+
+void end_scene() {
     if (s_inScene) {
-        check(sceGxmEndScene(s_context, nullptr, done), "sceGxmEndScene");
+        kick_scene();
         s_inScene = false;
         s_target->depthStored = true;
     }
@@ -454,7 +472,7 @@ void copy_target(Target& source, const ClipRect& rect, GpuTexture& result, GXTex
     bind_cull(SCE_GXM_CULL_NONE);
     sceGxmSetFragmentTexture(s_context, 0, &texture);
     draw_quad(target, {0, 0, int32_t(target.width), int32_t(target.height)}, 0, uv);
-    check(sceGxmEndScene(s_context, nullptr, nullptr), "sceGxmEndScene");
+    kick_scene();
     s_bound = {};
 }
 
@@ -556,17 +574,16 @@ bool start_device() noexcept {
     if (!create_context() || !create_patcher()) {
         return false;
     }
-    s_notifications = sceGxmGetNotificationRegion();
-    for (uint32_t i = 0; i < FramesInFlight; i++) {
-        s_notifications[i] = 0;
-    }
+    start_gpu_clock();
     s_screen.width = ScreenWidth;
     s_screen.height = ScreenHeight;
     s_screen.stride = ScreenWidth;
-    s_screen.depth = allocate_texture_memory(ScreenWidth * ScreenHeight * 4);
-    if (s_screen.depth == nullptr) {
+    s_screen.depth = allocate_texture_memory(depth_pixels(ScreenWidth, ScreenHeight) * 4);
+    s_screen.stencil = allocate_texture_memory(depth_pixels(ScreenWidth, ScreenHeight));
+    if (s_screen.depth == nullptr || s_screen.stencil == nullptr) {
         return false;
     }
+    start_shader_thread();
     if (!create_quad_programs()) {
         Log.error("the picture stays black: no shaders");
     }
@@ -576,6 +593,7 @@ bool start_device() noexcept {
 SceGxmContext* context() noexcept { return s_context; }
 SceGxmShaderPatcher* patcher() noexcept { return s_patcher; }
 uint32_t frame_number() noexcept { return s_frame; }
+uint32_t take_gpu_wait_time() noexcept { return std::exchange(s_gpuWait, 0); }
 uint32_t scene_number() noexcept { return s_scene; }
 bool in_scene() noexcept { return s_inScene; }
 bool view_changed() noexcept { return s_viewDirty; }
@@ -583,11 +601,12 @@ bool view_changed() noexcept { return s_viewDirty; }
 void start_frame() noexcept {
     s_frame++;
     FrameSlot& now = slot();
-    if (now.frame != 0) {
-        const SceGxmNotification done{&s_notifications[s_frame % FramesInFlight], now.frame};
-        sceGxmNotificationWait(&done);
+    if (now.done.address != nullptr) {
+        const uint64_t start = sceKernelGetProcessTimeWide();
+        sceGxmNotificationWait(&now.done);
+        s_gpuWait += uint32_t(sceKernelGetProcessTimeWide() - start);
+        now.done = {};
     }
-    now.frame = s_frame;
     s_freeChunks.insert(s_freeChunks.end(), now.chunks.begin(), now.chunks.end());
     now.chunks.clear();
     s_chunkUsed = ChunkBytes;
@@ -616,17 +635,16 @@ void finish_frame() noexcept {
         return;
     }
     s_target = &s_screen;
-    if (ensure_scene()) {
-        const SceGxmNotification done{&s_notifications[s_frame % FramesInFlight], s_frame};
-        end_scene(&done);
-    } else {
-        s_notifications[s_frame % FramesInFlight] = s_frame;
-    }
+    ensure_scene();
+    end_scene();
+    slot().done = s_lastScene;
     capture_frame_end();
     s_frameActive = false;
     sceGxmPadHeartbeat(&s_screen.colorSurface, s_sync[s_back]);
     const DisplayData data{s_display[s_back].base};
+    const uint64_t start = sceKernelGetProcessTimeWide();
     check(sceGxmDisplayQueueAddEntry(s_sync[s_front], s_sync[s_back], &data), "sceGxmDisplayQueueAddEntry");
+    s_gpuWait += uint32_t(sceKernelGetProcessTimeWide() - start);
     s_front = s_back;
     s_back = (s_back + 1) % DisplayBuffers;
 }
@@ -808,8 +826,10 @@ void begin_offscreen(uint32_t width, uint32_t height) {
         target.height = height;
         target.stride = (width + 7) & ~7u;
         target.pixels = allocate_texture_memory(target.stride * height * 4);
-        target.depth = allocate_texture_memory(((width + TileSize - 1) & ~(TileSize - 1)) * ((height + TileSize - 1) & ~(TileSize - 1)) * 4);
-        AURORA_ASSERT(target.pixels != nullptr && target.depth != nullptr, "no memory for a target of {}x{}", width, height);
+        target.depth = allocate_texture_memory(depth_pixels(width, height) * 4);
+        target.stencil = allocate_texture_memory(depth_pixels(width, height));
+        AURORA_ASSERT(target.pixels != nullptr && target.depth != nullptr && target.stencil != nullptr, "no memory for a target of {}x{}",
+                      width, height);
     }
     const ClipRect all{0, 0, int32_t(width), int32_t(height)};
     Clear clear;

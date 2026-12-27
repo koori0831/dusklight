@@ -8,12 +8,14 @@
 #include <dolphin/gx/GXAurora.h>
 
 #include "draw.hpp"
+#include "drawing_thread.hpp"
 #include "gfx/depth_peek.hpp"
 #include "gfx/recording.hpp"
 #include "gx/gx.hpp"
 #include "gx/regs.hpp"
 #include "gx/texture.hpp"
 #include "internal.hpp"
+#include "mesh.hpp"
 
 namespace vita::gx {
 namespace {
@@ -23,37 +25,9 @@ using namespace aurora::gx;
 
 constexpr Module Log{"gx"};
 
-uint32_t vertexSize(GXVtxFmt format) noexcept {
-    if (g_gxState.lastVtxFmt == format) {
-        return g_gxState.lastVtxSize;
-    }
-    uint32_t size = 0;
-    for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
-        const auto attribute = GXAttr(i);
-        const VtxAttrFmt& layout = g_gxState.vtxFmts[format].attrs[i];
-        const bool threeIndices = i == GX_VA_NRM && layout.cnt == GX_NRM_NBT3;
-        switch (g_gxState.vtxDesc[i]) {
-        case GX_NONE:
-            break;
-        case GX_DIRECT:
-            size += comp_type_size(attribute, layout.type) * comp_cnt_count(attribute, layout.cnt);
-            break;
-        case GX_INDEX8:
-            size += threeIndices ? 3 : 1;
-            break;
-        case GX_INDEX16:
-            size += threeIndices ? 6 : 2;
-            break;
-        }
-    }
-    g_gxState.lastVtxFmt = format;
-    g_gxState.lastVtxSize = uint16_t(size);
-    return size;
-}
-
 void readDraw(uint8_t command, uint32_t count, ByteReader& reader) noexcept {
     const auto format = GXVtxFmt(command & GX_VAT_MASK);
-    const uint32_t size = vertexSize(format);
+    const uint32_t size = vertex_size(format);
     const auto vertices = reader.take(count * size);
     if (count != 0) {
         draw({GXPrimitive(command & GX_OPCODE_MASK), format, count, size, vertices.data()});
@@ -230,7 +204,7 @@ void readAurora(ByteReader& reader) noexcept {
         const uint8_t draw = reader.read<uint8_t>();
         const uint32_t bytes = reader.read<uint32_t>();
         if (bytes != 0) {
-            const uint32_t size = vertexSize(GXVtxFmt(draw & GX_VAT_MASK));
+            const uint32_t size = vertex_size(GXVtxFmt(draw & GX_VAT_MASK));
             AURORA_ASSERT(size != 0 && bytes % size == 0, "a draw of {} bytes with vertices of {}", bytes, size);
             readDraw(draw, bytes / size, reader);
         }
@@ -240,7 +214,7 @@ void readAurora(ByteReader& reader) noexcept {
         const auto format = GXVtxFmt(reader.read<uint8_t>() & GX_VAT_MASK);
         const uint32_t vertices = reader.read<uint16_t>();
         const uint32_t indices = reader.read<uint32_t>();
-        const uint32_t size = vertexSize(format);
+        const uint32_t size = vertex_size(format);
         const auto indexData = reader.take(indices * sizeof(uint16_t));
         const auto vertexData = reader.take(vertices * size);
         if (indices != 0) {
@@ -249,6 +223,19 @@ void readAurora(ByteReader& reader) noexcept {
         }
         break;
     }
+    case ShapeCommand: {
+        ShapeList list{};
+        list.data = reinterpret_cast<const uint8_t*>(uintptr_t(reader.read<uint32_t>()));
+        list.size = reader.read<uint32_t>();
+        list.number = reader.read<uint32_t>();
+        if (!draw_shape(list)) {
+            read_commands(list.data, list.size);
+        }
+        break;
+    }
+    case RunCommand:
+        reinterpret_cast<void (*)()>(uintptr_t(reader.read<uint32_t>()))();
+        break;
     case GX_AURORA_DEBUG_GROUP_PUSH:
     case GX_AURORA_DEBUG_MARKER_INSERT:
         reader.skip(reader.read<uint16_t>());
@@ -261,6 +248,34 @@ void readAurora(ByteReader& reader) noexcept {
 }
 
 }  // namespace
+
+uint32_t vertex_size(GXVtxFmt format) noexcept {
+    if (g_gxState.lastVtxFmt == format) {
+        return g_gxState.lastVtxSize;
+    }
+    uint32_t size = 0;
+    for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
+        const auto attribute = GXAttr(i);
+        const VtxAttrFmt& layout = g_gxState.vtxFmts[format].attrs[i];
+        const bool threeIndices = i == GX_VA_NRM && layout.cnt == GX_NRM_NBT3;
+        switch (g_gxState.vtxDesc[i]) {
+        case GX_NONE:
+            break;
+        case GX_DIRECT:
+            size += comp_type_size(attribute, layout.type) * comp_cnt_count(attribute, layout.cnt);
+            break;
+        case GX_INDEX8:
+            size += threeIndices ? 3 : 1;
+            break;
+        case GX_INDEX16:
+            size += threeIndices ? 6 : 2;
+            break;
+        }
+    }
+    g_gxState.lastVtxFmt = format;
+    g_gxState.lastVtxSize = uint16_t(size);
+    return size;
+}
 
 ReadResult read_commands(const uint8_t* data, uint32_t size) noexcept {
     ByteReader reader{data, size};

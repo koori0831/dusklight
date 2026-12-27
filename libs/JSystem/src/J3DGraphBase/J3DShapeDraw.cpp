@@ -6,6 +6,10 @@
 #include "JSystem/J3DGraphBase/J3DShapeDraw.h"
 #include "JSystem/JKernel/JKRHeap.h"
 
+#if TARGET_VITA
+#include <vita/shape_list.hpp>
+#endif
+
 #if TARGET_PC
 #include <aurora/dl.hpp>
 #include <tracy/Tracy.hpp>
@@ -102,6 +106,9 @@ void J3DShapeDraw::addTexMtxIndexInDL(u32 stride, u32 attrOffs, u32 valueBase) {
     mDisplayListSize = realSize;
     mDisplayList = newDLStart;
     DCStoreRange(newDLStart, mDisplayListSize);
+#if TARGET_VITA
+    mNumber = vita::new_shape_number();
+#endif
 }
 #else
 void J3DShapeDraw::addTexMtxIndexInDL(u32 stride, u32 attrOffs, u32 valueBase) {
@@ -158,6 +165,9 @@ J3DShapeDraw::J3DShapeDraw(const u8* displayList, u32 displayListSize) {
     mDisplayList = (void*)displayList;
     mDisplayListSize = displayListSize;
 #endif
+#if TARGET_VITA
+    mNumber = vita::new_shape_number();
+#endif
 }
 
 #if TARGET_PC
@@ -168,12 +178,27 @@ J3DShapeDraw::J3DShapeDraw(
     } else {
         set_display_list_copy(mDisplayList, mDisplayListSize, displayList, displayListSize);
     }
+#if TARGET_VITA
+    mNumber = vita::new_shape_number();
+#endif
 }
 #endif
 
+#if TARGET_VITA
+void J3DShapeDraw::setDisplayListSize(u32 size) {
+    mDisplayListSize = size;
+    mNumber = vita::new_shape_number();  // the caller has changed the list
+}
+
+void J3DShapeDraw::draw() const {
+    ZoneScoped;
+    vita::draw_shape_list(mDisplayList, mDisplayListSize, mNumber);
+}
+#else
 void J3DShapeDraw::draw() const {
     ZoneScoped;
     GXCallDisplayList(mDisplayList, mDisplayListSize);
 }
+#endif
 
 J3DShapeDraw::~J3DShapeDraw() {}

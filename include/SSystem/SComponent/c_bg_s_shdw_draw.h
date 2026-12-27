@@ -23,6 +23,12 @@ public:
     #if PARTIAL_DEBUG || DEBUG
     /* 0x34 */ int field_0x34;
     #endif
+    #if TARGET_VITA
+    // Lets the search leave out what the callback refuses anyway: triangles that face away from
+    // the light, and triangles with the caster behind them.
+    const cXyz* mLight = NULL;
+    const cXyz* mCaster = NULL;
+    #endif
 };
 
 #endif /* C_BG_S_SHDW_DRAW_H */

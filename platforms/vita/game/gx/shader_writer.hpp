@@ -12,9 +12,6 @@
 
 namespace vita::gx {
 
-/** Goes into the names of the cached programs. Grows when the text for the same key changes. */
-constexpr uint32_t WriterVersion = 1;
-
 enum class Uniform : uint8_t {
     Mvp,            // 4 rows: model to clip space
     Projection,     // 4 rows
@@ -27,7 +24,8 @@ enum class Uniform : uint8_t {
     PostMatrix,     // 3 rows for each coordinate
     Material,       // for each of the 2 channels
     Ambient,        // for each of the 2 channels
-    Light,          // position, direction, colour, angle and distance attenuation for each light
+    Light,          // LightRows for each group of lights
+    LightColor,     // for each group, each of the 2 channels, and each of r, g, b, a: one row
     VertexFog,
     Register,       // one uniform for each of the 4
     Konst,          // one uniform for each of the 4
@@ -38,6 +36,16 @@ enum class Uniform : uint8_t {
     TexelSize,      // for each unit: 1 / size
     ConstantAlpha,
 };
+
+/** Rows of Uniform::Light for one group. Each holds one number of each of the four lights. */
+enum LightRow : uint8_t {
+    LightPosition,       // x, y, z
+    LightDirection = 3,  // x, y, z
+    LightAngle = 6,      // the three factors for the powers of the cosine
+    LightDistance = 9,   // the three factors for the powers of the distance
+    LightRows = 12,
+};
+constexpr uint32_t LightColorRows = 8;
 
 struct UniformUse {
     Uniform uniform;

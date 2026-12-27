@@ -6,6 +6,8 @@
 
 namespace vita::gx {
 
+struct ShapeList;
+
 struct DrawCall {
     GXPrimitive primitive;
     GXVtxFmt format;
@@ -18,14 +20,18 @@ struct DrawCall {
 
 void draw(const DrawCall& call) noexcept;
 
+/** Draws a list of draws from memory of the GPU. False if it cannot: then its commands have to be read. */
+bool draw_shape(const ShapeList& list) noexcept;
+
 /** Hands the triangles that wait for more of the same state to the GPU. */
 void flush_draws() noexcept;
 
 /** What was drawn since the last call, and how long that took on this side. */
 struct DrawCounts {
-    uint32_t draws = 0, states = 0, batches = 0, vertices = 0;
-    uint32_t stateTime = 0, vertexTime = 0;  // microseconds
-    uint64_t firstDraw = 0;                  // when it began
+    uint32_t draws = 0, states = 0, updates = 0, batches = 0, vertices = 0;  // updates: of only the uniforms
+    uint32_t meshes = 0, meshIndices = 0, newMeshes = 0;
+    uint32_t skipped = 0;                                  // draws whose shaders are not there yet
+    uint32_t stateTime = 0, vertexTime = 0, meshTime = 0;  // microseconds
 };
 DrawCounts take_draw_counts() noexcept;
 

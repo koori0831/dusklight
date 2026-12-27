@@ -34,6 +34,9 @@ uint32_t frame_number() noexcept;
 void start_frame() noexcept;
 void finish_frame() noexcept;
 
+/** Microseconds since the last call that this side waited for the GPU or the display. */
+uint32_t take_gpu_wait_time() noexcept;
+
 /** Starts the scene of the current target if there is none. False if nothing can be drawn. */
 bool ensure_scene() noexcept;
 

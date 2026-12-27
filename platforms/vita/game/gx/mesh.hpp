@@ -1,0 +1,54 @@
+#pragma once
+/**
+ * Display lists of models, kept as meshes in the memory of the GPU. Most of what the game draws never
+ * changes: to convert its vertices once saves the largest part of the work of a frame.
+ */
+#include <cstdint>
+#include <vector>
+
+#include "draw_state.hpp"
+#include "vertex_decode.hpp"
+
+namespace vita::gx {
+
+/** A display list that holds only draws, see vita/shape_list.hpp. */
+struct ShapeList {
+    const uint8_t* data;
+    uint32_t size, number;
+};
+
+struct Mesh {
+    /** What the vertices depend on besides the display list. */
+    struct Source {
+        VertexLayout layout;
+        std::array<uint8_t, 4> pickedMatrix;
+        std::array<const void*, 12> arrays;  // from GX_VA_POS to GX_VA_TEX7
+    } source;
+    const uint8_t* vertices = nullptr;  // null if there was no memory
+    const uint16_t* indices = nullptr;
+    uint32_t vertexCount = 0, indexCount = 0;
+};
+
+struct Shape {
+    bool usable = false;
+    GXVtxFmt format = GX_VTXFMT0;
+    uint32_t vertexSize = 0, vertexCount = 0, indexCount = 0;
+    uint32_t lastFrame = 0;
+    std::vector<Mesh> meshes;  // more than one if materials read different parts of the vertices
+};
+
+/** Null if the list has to be read again every time: with lines or points, or with arrays that the game animates. */
+Shape* find_shape(const ShapeList& list) noexcept;
+
+/** The mesh for the current state. Null if it cannot be had. */
+const Mesh* find_mesh(Shape& shape, const ShapeList& list, const DrawState& state, const VertexLayout& layout, bool& isNew) noexcept;
+
+/** Drops what was not used for a while. */
+void age_meshes() noexcept;
+
+struct MeshMemory {
+    uint32_t count, bytes;
+};
+MeshMemory mesh_memory() noexcept;
+
+}  // namespace vita::gx

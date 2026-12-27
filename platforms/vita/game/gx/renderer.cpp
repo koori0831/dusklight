@@ -5,12 +5,17 @@
 #include <psp2/kernel/sysmem.h>
 
 #include <algorithm>
+#include <atomic>
 
+#include "../system/log.hpp"
 #include "device.hpp"
 #include "draw.hpp"
+#include "drawing_thread.hpp"
+#include "gpu_clock.hpp"
 #include "gx/fifo.hpp"
 #include "gx/gx.hpp"
 #include "internal.hpp"
+#include "mesh.hpp"
 #include "texture_cache.hpp"
 
 namespace vita::gx {
@@ -19,11 +24,18 @@ namespace {
 constexpr aurora::Module Log{"frame"};
 constexpr uint32_t ReportPeriod = 300;  // frames
 
-/** What the frames cost on this side, for the log. All times in microseconds. */
+std::atomic<uint32_t> s_idle{0};  // microseconds
+bool s_ready = false;
+
+// Everything below runs on the drawing thread.
+
+/** What the frames cost, for the log. All times in microseconds. */
 struct Report {
     uint64_t start = 0;
-    uint32_t frames = 0;
-    uint64_t waiting = 0, idle = 0, drawing = 0, state = 0, vertices = 0;
+    uint32_t frames = 0, slowest = 0;
+    uint64_t last = 0;
+    uint64_t gameWaits = 0, gameIdle = 0, drawingIdle = 0, gpuWaits = 0, gpu = 0;
+    uint64_t state = 0, vertices = 0, meshes = 0;
     DrawCounts counts;
 };
 Report s_report;
@@ -31,69 +43,102 @@ Report s_report;
 void write_report(uint64_t now) {
     const auto each = [frames = float(s_report.frames)](auto value) { return float(value) / frames; };
     const auto time = [&](uint64_t value) { return each(value) / 1000; };
+    const auto rest = [](uint64_t all, uint64_t parts) { return all - std::min(all, parts); };
     const uint64_t all = now - s_report.start;
-    const uint64_t logic = all - std::min(all, s_report.waiting + s_report.idle + s_report.drawing);
-    Log.info("{:.2f} ms per frame: logic {:.2f}, drawing {:.2f} (states {:.2f}, vertices {:.2f}), waiting for the GPU {:.2f}, idle {:.2f}",
-             time(all), time(logic), time(s_report.drawing), time(s_report.state), time(s_report.vertices), time(s_report.waiting),
-             time(s_report.idle));
+    Log.info("{:.1f} ms per frame, the slowest {:.1f}: game {:.1f}, waits for the drawing {:.1f}, idle {:.1f}; GPU {:.1f}", time(all),
+             float(s_report.slowest) / 1000, time(rest(all, s_report.gameWaits + s_report.gameIdle)), time(s_report.gameWaits),
+             time(s_report.gameIdle), time(s_report.gpu));
+    Log.info("drawing {:.1f} ms: states {:.1f}, vertices {:.1f}, meshes {:.1f}; waits for the GPU {:.1f}",
+             time(rest(all, s_report.drawingIdle + s_report.gpuWaits)), time(s_report.state), time(s_report.vertices), time(s_report.meshes),
+             time(s_report.gpuWaits));
+    const DrawCounts& counts = s_report.counts;
     const TextureCounts textures = take_texture_counts();
-    Log.info("per frame {:.0f} draws, {:.0f} states, {:.0f} batches, {:.0f} vertices, {:.1f} KiB of textures hashed; {} uploads",
-             each(s_report.counts.draws), each(s_report.counts.states), each(s_report.counts.batches), each(s_report.counts.vertices),
-             each(textures.hashedBytes) / 1024, textures.uploads);
+    Log.info("per frame {:.0f} draws, {:.0f} states and {:.0f} updates, {:.0f} batches, {:.0f} vertices, {:.0f} meshes with {:.0f} indices, {:.1f} KiB of "
+             "textures hashed; {} uploads, {} new meshes, {} draws without a shader yet",
+             each(counts.draws), each(counts.states), each(counts.updates), each(counts.batches), each(counts.vertices), each(counts.meshes),
+             each(counts.meshIndices), each(textures.hashedBytes) / 1024, textures.uploads, counts.newMeshes, counts.skipped);
     SceKernelFreeMemorySizeInfo left{};
     left.size = sizeof left;
     sceKernelGetFreeMemorySize(&left);
-    Log.info("{} textures and targets in {} KiB; {} KiB from malloc; {} KiB of user and {} KiB of video memory left", textures.textures,
-             used_texture_memory() / 1024, mallinfo().uordblks / 1024, left.size_user / 1024, left.size_cdram / 1024);
+    const MeshMemory meshes = mesh_memory();
+    Log.info("{} textures, targets and {} meshes in {} KiB ({} of the meshes); {} KiB from malloc; {} KiB of user and {} KiB of video memory left",
+             textures.textures, meshes.count, used_texture_memory() / 1024, meshes.bytes / 1024, mallinfo().uordblks / 1024,
+             left.size_user / 1024, left.size_cdram / 1024);
 }
 
-/** At the end of a frame, before it waits for anything. */
 void add_to_report() {
     const DrawCounts counts = take_draw_counts();
     const uint64_t now = sceKernelGetProcessTimeWide();
+    if (s_report.last != 0) {
+        s_report.slowest = std::max(s_report.slowest, uint32_t(now - s_report.last));
+    }
+    s_report.last = now;
     s_report.frames++;
-    s_report.drawing += counts.firstDraw != 0 ? now - counts.firstDraw : 0;
+    s_report.gameWaits += take_drawing_wait_time();
+    s_report.gameIdle += s_idle.exchange(0, std::memory_order_relaxed);
+    s_report.drawingIdle += take_drawing_idle_time();
+    s_report.gpuWaits += take_gpu_wait_time();
+    s_report.gpu += take_gpu_time();
     s_report.state += counts.stateTime;
     s_report.vertices += counts.vertexTime;
+    s_report.meshes += counts.meshTime;
     s_report.counts.draws += counts.draws;
     s_report.counts.states += counts.states;
+    s_report.counts.updates += counts.updates;
     s_report.counts.batches += counts.batches;
     s_report.counts.vertices += counts.vertices;
-    if (s_report.frames == ReportPeriod) {
+    s_report.counts.meshes += counts.meshes;
+    s_report.counts.meshIndices += counts.meshIndices;
+    s_report.counts.newMeshes += counts.newMeshes;
+    s_report.counts.skipped += counts.skipped;
+    if (s_report.start == 0) {
+        s_report = {};  // what came before the first frame does not count
+        s_report.start = now;
+    } else if (s_report.frames == ReportPeriod) {
         write_report(now);
         s_report = {};
-        s_report.start = sceKernelGetProcessTimeWide();
+        s_report.start = s_report.last = now;
     }
 }
 
-}  // namespace
-
-bool initialize() {
-    return start_device();
+void start() {
+    s_ready = start_device();
 }
 
-void begin_frame() {
-    const uint64_t before = sceKernelGetProcessTimeWide();
-    if (s_report.start == 0) {
-        s_report.start = before;
-    }
+void first_job() {
     start_frame();
-    s_report.waiting += sceKernelGetProcessTimeWide() - before;
     age_textures();
+    age_meshes();
     aurora::gx::g_gxState.dirty = aurora::gx::DirtyAll;
-    aurora::gx::fifo::begin_frame();
 }
 
-void end_frame() {
-    aurora::gx::fifo::drain();
-    aurora::gx::fifo::end_frame();
+void last_job() {
     flush_draws();
     finish_frame();
     add_to_report();
 }
 
+}  // namespace
+
+bool initialize() {
+    start_drawing_thread();
+    run_on_drawing_thread(start);
+    wait_for_drawing_thread();
+    return s_ready;
+}
+
+void begin_frame() {
+    run_on_drawing_thread(first_job);
+    aurora::gx::fifo::begin_frame();
+}
+
+void end_frame() {
+    aurora::gx::fifo::end_frame();
+    run_on_drawing_thread(last_job);
+}
+
 void add_idle_time(uint64_t time) noexcept {
-    s_report.idle += time;
+    s_idle.fetch_add(uint32_t(time), std::memory_order_relaxed);
 }
 
 }  // namespace vita::gx

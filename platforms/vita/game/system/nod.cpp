@@ -1,4 +1,6 @@
 #include <nod.h>
+#include <psp2/kernel/processmgr.h>
+#include <vita/profile.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -31,7 +33,10 @@ struct Disc {
 
     int64_t read(uint64_t offset, void* out, size_t length) {
         std::lock_guard lock(mutex);
-        return stream.read_at(stream.user_data, offset, out, length);
+        const uint64_t start = sceKernelGetProcessTimeWide();
+        const int64_t result = stream.read_at(stream.user_data, offset, out, length);
+        vita::profile::count_disc_read(uint32_t(std::max<int64_t>(result, 0)), uint32_t(sceKernelGetProcessTimeWide() - start));
+        return result;
     }
 
     bool readAll(uint64_t offset, std::vector<uint8_t>& out, size_t length) {

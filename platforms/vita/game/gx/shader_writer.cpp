@@ -67,6 +67,7 @@ constexpr const char* GlslPrelude = R"(#version 330 core
 #define tex2D texture
 #define tex2Dproj textureProj
 #define frac fract
+#define rsqrt inversesqrt
 )";
 
 // ---------------------------------------------------------------------------------------------
@@ -673,7 +674,7 @@ struct VertexWriter {
             const std::string m =
                 key.palette != 0 ? rows(uniforms.add(Uniform::NormalPalette, 0, 30), matrixRow(), normalInput(), 3, ".xyz") :
                                    rows(uniforms.add(Uniform::Normal, 0, 3), "", normalInput(), 3, ".xyz");
-            body += "    float3 n = " + m + ";\n    n = n / sqrt(max(dot(n, n), 1e-20));\n";
+            body += "    float3 n = " + m + ";\n    n = n * rsqrt(max(dot(n, n), 1e-20));\n";
             hasNormal = true;
         }
         return "n";
@@ -686,37 +687,63 @@ struct VertexWriter {
         return channel == 0 ? input("float4", "color0", "COLOR0") : input("float4", "color1", "COLOR1");
     }
 
-    std::string light(uint32_t light, uint32_t part) {
-        return uniforms.row(Uniform::Light, 5 * light + part, 5u * key.lights);
+    std::string light(uint32_t group, uint32_t row) {
+        return uniforms.row(Uniform::Light, LightRows * group + row, LightRows * key.lightGroups);
     }
 
-    /** What a light adds before its colour. */
-    std::string lightFactor(const ChannelKey& c, uint32_t l) {
-        const std::string toLight = assign("float3", light(l, 0) + ".xyz - " + view() + ".xyz");
-        const std::string square = assign("float", "max(dot(" + toLight + ", " + toLight + "), 1e-20)");
-        const std::string distance = assign("float", "sqrt(" + square + ")");
-        const std::string direction = assign("float3", toLight + " / " + distance);
+    /** A dot product with a row for each of its three numbers, for four lights at once. */
+    std::string dots(uint32_t group, uint32_t row, const std::string& x, const std::string& y, const std::string& z) {
+        return "(" + light(group, row) + " * " + x + " + " + light(group, row + 1) + " * " + y + " + " + light(group, row + 2) + " * " + z + ")";
+    }
+
+    /** Factors for the powers 0 to 2 of `value`, for four lights at once. */
+    std::string powers(uint32_t group, uint32_t row, const std::string& value) {
+        return "(" + light(group, row) + " + " + value + " * (" + light(group, row + 1) + " + " + value + " * " + light(group, row + 2) + "))";
+    }
+
+    /** What the four lights of a group add before their colours. */
+    std::string lightFactors(const ChannelKey& c, uint32_t group) {
+        static const std::string Zero = "float4(0.0,0.0,0.0,0.0)", Tiny = "float4(1e-6,1e-6,1e-6,1e-6)";
+        const auto towards = [&](uint32_t axis) {
+            return assign("float4", light(group, LightPosition + axis) + " - " + view() + "." + "xyz"[axis]);
+        };
+        const std::string x = towards(0), y = towards(1), z = towards(2);
+        const std::string square = assign("float4", "max(" + x + " * " + x + " + " + y + " * " + y + " + " + z + " * " + z +
+                                                        ", float4(1e-20,1e-20,1e-20,1e-20))");
+        const std::string inverse = assign("float4", "rsqrt(" + square + ")");  // of the distance
+        const auto facing = [&] {
+            const std::string n = viewNormal();
+            return assign("float4", "(" + x + " * " + n + ".x + " + y + " * " + n + ".y + " + z + " * " + n + ".z) * " + inverse);
+        };
         std::string attenuation;
         if (c.attenuation == AttenuationSpot) {
-            const std::string cosine = assign("float", "max(0.0, dot(" + direction + ", " + light(l, 1) + ".xyz))");
-            attenuation = assign("float", "max(0.0, dot(" + light(l, 3) + ".xyz, float3(1.0, " + cosine + ", " + cosine + " * " +
-                                              cosine + ")) / dot(" + light(l, 4) + ".xyz, float3(1.0, " + distance + ", " +
-                                              square + ")))");
+            const std::string cosine = assign("float4", "max(" + dots(group, LightDirection, x, y, z) + " * " + inverse + ", " + Zero + ")");
+            const std::string distance = assign("float4", square + " * " + inverse);
+            attenuation = assign("float4", "max(" + powers(group, LightAngle, cosine) + ", " + Zero + ") / max(" +
+                                               powers(group, LightDistance, distance) + ", " + Tiny + ")");
         } else if (c.attenuation == AttenuationSpecular) {
-            const std::string shine = assign("float", "dot(" + viewNormal() + ", " + direction + ") >= 0.0 ? max(0.0, dot(" +
-                                                          viewNormal() + ", " + light(l, 1) + ".xyz)) : 0.0");
-            const std::string powers = "float3(1.0, " + shine + ", " + shine + " * " + shine + ")";
-            const std::string falloff = c.diffuse != DiffuseNone ? "normalize(" + light(l, 4) + ".xyz)" : light(l, 4) + ".xyz";
+            const std::string n = viewNormal();
+            const std::string shine = assign("float4", "max(" + dots(group, LightDirection, n + ".x", n + ".y", n + ".z") + ", " + Zero +
+                                                           ") * step(" + Zero + ", " + facing() + ")");
+            std::string falloff = powers(group, LightDistance, shine);
+            if (c.diffuse != DiffuseNone) {
+                const std::string a = light(group, LightDistance), b = light(group, LightDistance + 1), d = light(group, LightDistance + 2);
+                falloff += " * rsqrt(max(" + a + " * " + a + " + " + b + " * " + b + " + " + d + " * " + d + ", " + Tiny + "))";
+            }
             // The divisor can be zero. The hardware then gives a large number, which the sum clamps.
-            attenuation = assign("float", "max(0.0, dot(" + light(l, 3) + ".xyz, " + powers + ")) / max(dot(" + falloff + ", " +
-                                              powers + "), 1e-6)");
+            attenuation = assign("float4", "max(" + powers(group, LightAngle, shine) + ", " + Zero + ") / max(" + falloff + ", " + Tiny + ")");
         }
         std::string diffuse;
         if (c.diffuse != DiffuseNone) {
-            const std::string d = "dot(" + viewNormal() + ", " + direction + ")";
-            diffuse = assign("float", c.diffuse == DiffuseSigned ? d : "max(0.0, " + d + ")");
+            diffuse = facing();
+            if (c.diffuse == DiffuseClamped) {
+                diffuse = assign("float4", "max(" + diffuse + ", " + Zero + ")");
+            }
         }
-        return attenuation.empty() ? diffuse : diffuse.empty() ? attenuation : attenuation + " * " + diffuse;
+        if (attenuation.empty() && diffuse.empty()) {
+            return "float4(1.0,1.0,1.0,1.0)";
+        }
+        return attenuation.empty() ? diffuse : diffuse.empty() ? attenuation : assign("float4", attenuation + " * " + diffuse);
     }
 
     /** The colour or the alpha of a channel. */
@@ -731,11 +758,13 @@ struct VertexWriter {
         const std::string sum = (alpha ? "a" : "l") + digit(index);
         const std::string ambient = (c.vertexAmbient != 0 ? vertexColor(index) : uniforms.row(Uniform::Ambient, index, 2)) + part;
         std::string lines = std::string("    ") + (alpha ? "float " : "float3 ") + sum + " = " + ambient + ";\n";
-        for (uint32_t l = 0; l < key.lights; l++) {
-            if (c.lights >> l & 1) {
-                const std::string factor = lightFactor(c, l);  // may add lines of its own to the body first
-                lines += "    " + sum + " += " + (factor.empty() ? "" : factor + " * ") + light(l, 2) + part + ";\n";
-            }
+        for (uint32_t group = 0; c.shines != 0 && group < key.lightGroups; group++) {
+            const std::string factors = lightFactors(c, group);  // may add lines of its own to the body first
+            const auto part = [&](uint32_t component) {
+                return "dot(" + factors + ", " +
+                       uniforms.row(Uniform::LightColor, LightColorRows * group + 4 * index + component, LightColorRows * key.lightGroups) + ")";
+            };
+            lines += "    " + sum + " += " + (alpha ? part(3) : "float3(" + part(0) + ", " + part(1) + ", " + part(2) + ")") + ";\n";
         }
         body += lines;
         return material + " * saturate(" + sum + ")";
@@ -854,7 +883,7 @@ struct VertexWriter {
 std::string uniform_name(const UniformUse& use) {
     static constexpr const char* Names[] = {
         "uMvp", "uProjection", "uModel", "uNormal", "uPalette", "uNormalPalette", "uTexturePalette", "uTexMtx", "uPostMtx",
-        "uMaterial", "uAmbient", "uLight", "uFog", "uReg", "uKonst", "uAlphaRef", "uFogColor", "uIndMtx", "uCoordScale",
+        "uMaterial", "uAmbient", "uLight", "uLightColor", "uFog", "uReg", "uKonst", "uAlphaRef", "uFogColor", "uIndMtx", "uCoordScale",
         "uTexelSize", "uAlpha",
     };
     std::string name = Names[size_t(use.uniform)];

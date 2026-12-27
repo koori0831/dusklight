@@ -54,6 +54,9 @@ list(REMOVE_ITEM DOLZEL_FILES src/m_Do/m_Do_main.cpp)
 add_library(vita_game OBJECT ${DOLZEL_FILES} ${Z2AUDIOLIB_FILES} ${SSYSTEM_FILES} ${REL_FILES} ${DOLPHIN_FILES})
 target_link_libraries(vita_game PRIVATE vita_game_flags)
 # These two name the disc reader of the desktop build, whose header needs the hash library.
+# The zones of these files go to the log, see include/vita/profile.hpp.
+set_source_files_properties(src/m_Do/m_Do_graphic.cpp src/m_Do/m_Do_audio.cpp src/d/d_com_inf_game.cpp
+    src/d/d_particle.cpp src/f_pc/f_pc_manager.cpp PROPERTIES COMPILE_DEFINITIONS VITA_ZONES)
 set_source_files_properties(src/d/d_msg_object.cpp src/d/d_s_logo.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${VITA_XXHASH_DIR})
 target_precompile_headers(vita_game PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/include/dusk_pch.hpp>")
@@ -72,7 +75,7 @@ foreach (name IN ITEMS batch offset_ptr string cast)
     list(APPEND VITA_DUSK_FILES src/helpers/${name}.cpp)
 endforeach ()
 set(VITA_SYSTEM_FILES)
-foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pad)
+foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pad profile)
     list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/${name}.cpp)
 endforeach ()
 add_library(vita_dusk OBJECT ${VITA_DUSK_FILES} ${VITA_SYSTEM_FILES}
@@ -94,12 +97,16 @@ list(REMOVE_ITEM VITA_AURORA_FILES ${AURORA}/lib/dolphin/gx/GXCpu2Efb.cpp)
 add_library(vita_aurora OBJECT ${VITA_AURORA_FILES}
     ${AURORA}/lib/gx/regs.cpp ${AURORA}/lib/gx/dl.cpp ${AURORA}/lib/gx/attr_fmt.cpp
     ${AURORA}/lib/io.cpp ${AURORA}/lib/time.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/system/nod.cpp ${CMAKE_CURRENT_LIST_DIR}/system/log.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/system/nod.cpp ${CMAKE_CURRENT_LIST_DIR}/system/log.cpp ${CMAKE_CURRENT_LIST_DIR}/system/sampler.cpp
     ${CMAKE_CURRENT_LIST_DIR}/system/host.cpp ${VITA_GX_FILES})
 target_link_libraries(vita_aurora PRIVATE vita_game_flags)
 target_include_directories(vita_aurora PRIVATE ${CMAKE_CURRENT_LIST_DIR}/aurora
     ${CMAKE_CURRENT_LIST_DIR}/system/nod ${AURORA}/lib ${VITA_XXHASH_DIR})
 target_compile_definitions(vita_aurora PRIVATE XXH_INLINE_ALL)
+option(VITA_SAMPLER "Write profile.bin to ux0:data/dusklight_vita, for tools/profile.py" OFF)
+if (VITA_SAMPLER)
+    target_compile_definitions(vita_aurora PRIVATE VITA_SAMPLER)
+endif ()
 option(VITA_CAPTURE "Write frames to ux0:data/dusklight_vita/frames, for tools/framereplay" OFF)
 if (VITA_CAPTURE)
     target_compile_definitions(vita_aurora PRIVATE VITA_CAPTURE)
@@ -118,7 +125,7 @@ target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
     fmt SDL3 m
     # The C++ library asks for the thread functions by weak names, which alone do not link them.
     -Wl,--whole-archive -lpthread -Wl,--no-whole-archive
-    SceShaccCgExt SceShaccCg_stub taihen_stub
+    SceShaccCgExt SceShaccCg_stub taihen_stub SceKernelThreadMgr_stub
     # Named by parts of SDL that the game never calls.
     SceAudioIn_stub SceCamera_stub SceCommonDialog_stub SceHid_stub SceIme_stub
     SceAudio_stub SceCtrl_stub SceDisplay_stub SceGxm_stub SceKernelDmacMgr_stub SceMotion_stub

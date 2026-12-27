@@ -1212,6 +1212,10 @@ static BOOL realPolygonCheck(cXyz* param_0, f32 param_1, f32 param_2, cXyz* para
     shdwDrawPoly.setCenter(param_0);
     shdwDrawPoly.setLightVec(param_3);
     shdwDrawPoly.setPoly(param_4);
+#if TARGET_VITA
+    shdwDrawPoly.mLight = param_3;
+    shdwDrawPoly.mCaster = param_0;
+#endif
     dComIfG_Bgsp().ShdwDraw(&shdwDrawPoly);
     return TRUE;
 }
