@@ -25,7 +25,7 @@ if (VITA_TRAINING)
     add_compile_options(-fprofile-generate -fprofile-info-section=gcov_info -fprofile-update=single)
 endif ()
 
-set(VITA_TRAINING_DATA "" CACHE PATH "Folder with the .gcda files that tools/unpack_training.sh made of training.gcfn")
+set(VITA_TRAINING_DATA "" CACHE PATH "Folder with the .gcda files that tools/unpack_training.py made of training.gcfn")
 if (VITA_TRAINING_DATA)
     # The compiler looks for a name that is made of the whole path of the object.
     file(GLOB_RECURSE files RELATIVE "${VITA_TRAINING_DATA}" "${VITA_TRAINING_DATA}/*.gcda")
@@ -33,7 +33,8 @@ if (VITA_TRAINING_DATA)
         string(REPLACE "/" "#" name "${CMAKE_BINARY_DIR}/${file}")
         configure_file("${VITA_TRAINING_DATA}/${file}" "${CMAKE_BINARY_DIR}/training/${name}" COPYONLY)
     endforeach ()
-    add_compile_options("-fprofile-use=${CMAKE_BINARY_DIR}/training" -Wno-missing-profile -Wno-coverage-mismatch)
+    add_compile_options("-fprofile-use=${CMAKE_BINARY_DIR}/training" -fprofile-partial-training
+        -Wno-missing-profile -Wno-coverage-mismatch)
 endif ()
 
 # Header-only use, except for the hash containers of Abseil.
