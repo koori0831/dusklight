@@ -110,7 +110,9 @@ add_executable(dusklight_vita)
 target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
     -Wl,--gc-sections -Wl,--no-enum-size-warning
     -Wl,--start-group ${JSYSTEM_LIBRARIES} -Wl,--end-group vita_abseil
-    fmt SDL3 m pthread
+    fmt SDL3 m
+    # The C++ library asks for the thread functions by weak names, which alone do not link them.
+    -Wl,--whole-archive -lpthread -Wl,--no-whole-archive
     SceShaccCgExt SceShaccCg_stub taihen_stub
     # Named by parts of SDL that the game never calls.
     SceAudioIn_stub SceCamera_stub SceCommonDialog_stub SceHid_stub SceIme_stub

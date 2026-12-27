@@ -30,6 +30,7 @@
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/logging.h"
 #include "dusk/main.h"
+#include "dusk/os.h"
 #include "dusk/settings.h"
 #include "dusk/version.hpp"
 
@@ -106,6 +107,26 @@ void open_disc() {
     DuskLog.info("Disc image: {}", path);
 }
 
+/** A file with this name in the data folder makes the game write all of its own reports to the log. */
+constexpr const char* VerboseFile = "/verbose";
+
+bool file_exists(const std::string& path) {
+    SceIoStat stat{};
+    return sceIoGetstat(path.c_str(), &stat) >= 0;
+}
+
+/** The texts on the disc decide the language. Only the European disc has several. */
+void set_language() {
+    using dusk::version::isRegionJpn, dusk::version::isRegionPal;
+    auto& language = dusk::getSettings().game.language;
+    if (isRegionJpn()) {
+        language.setValue(dusk::GameLanguage::Japanese);
+    } else if (!isRegionPal() || language.getValue() == dusk::GameLanguage::Japanese) {
+        language.setValue(dusk::GameLanguage::English);
+    }
+    s_language = isRegionPal() ? static_cast<u8>(language.getValue()) : 0;
+}
+
 /** One step of the game: input, logic, and sound. Draws too, unless drawing has its own step. */
 void run_tick(float seconds) {
     dusk::game_clock::begin_sim_tick();
@@ -171,6 +192,8 @@ u8 OSGetLanguage() {
 int main() {
     vita::start_host();
 
+    dusk::OSReportReallyForceEnable = file_exists(std::string(vita::DataFolder) + VerboseFile);
+
     dusk::registerSettings();
     dusk::ConfigPath = vita::DataFolder;
     dusk::CachePath = vita::DataFolder;
@@ -184,9 +207,7 @@ int main() {
     open_disc();
     dusk::IsGameLaunched = true;
     dusk::version::init();
-    if (dusk::version::isRegionPal()) {
-        s_language = static_cast<u8>(dusk::getSettings().game.language.getValue());
-    }
+    set_language();
 
     OSInit();
     mDoMain::sPowerOnTime = OSGetSystemTime();
