@@ -1,0 +1,7 @@
+# Made from the user's own disc, never part of the repository
+*.dvpk
+*.vpk
+*.gxp
+libshacccg*
+__pycache__/
+build/
