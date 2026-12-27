@@ -6,6 +6,9 @@ namespace vita::gx {
 
 enum class NativeFormat : uint8_t { UBC1, P4, P8, U8, U8U8, U5U6U5, U1U5U5U5, U8U8U8U8 };
 
+/** What the GPU can read. More than the 1024 of the GameCube, as the game joins the pages of a font to one texture. */
+constexpr uint32_t MaxTextureSide = 4096;
+
 struct TextureSource {
     const uint8_t* data;
     uint32_t width, height;

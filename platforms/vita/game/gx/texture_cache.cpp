@@ -224,7 +224,7 @@ std::shared_ptr<Texels> find_by_place(const TextureSource& source, uint32_t byte
 std::shared_ptr<Texels> find_texels(const GXTexObj_& object, bool readsAlpha) {
     const TextureSource source{static_cast<const uint8_t*>(object.data), object.width(), object.height(), object.format(), object.mip_count()};
     const uint32_t bytes = source_bytes(source);
-    if (bytes == 0 || source.width > 1024 || source.height > 1024) {
+    if (bytes == 0 || source.width > MaxTextureSide || source.height > MaxTextureSide) {
         return nullptr;
     }
     const bool keep = readsAlpha || object.format() != GX_TF_CMPR;

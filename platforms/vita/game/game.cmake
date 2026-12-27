@@ -103,6 +103,8 @@ endforeach ()
 if (VITA_TRAINING)
     set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/system/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS VITA_TRAINING)
     set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/system/training.cpp APPEND PROPERTY COMPILE_DEFINITIONS VITA_TRAINING)
+    set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/system/training.cpp APPEND PROPERTY COMPILE_OPTIONS
+        -fno-profile-arcs -fno-profile-values)
     list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/training.cpp)
 endif ()
 add_library(vita_dusk OBJECT ${VITA_DUSK_FILES} ${VITA_SYSTEM_FILES}
@@ -166,6 +168,10 @@ target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
     SceAudioIn_stub SceCamera_stub SceCommonDialog_stub SceHid_stub SceIme_stub
     SceAudio_stub SceCtrl_stub SceDisplay_stub SceGxm_stub SceKernelDmacMgr_stub SceMotion_stub
     ScePower_stub SceRtc_stub SceSysmodule_stub SceTouch_stub)
+
+if (VITA_TRAINING)
+    target_link_libraries(dusklight_vita PRIVATE gcov)
+endif ()
 
 # The package. It holds no game data: the game reads the disc image from ux0:data/dusklight_vita.
 include("${VITASDK}/share/vita.cmake" REQUIRED)

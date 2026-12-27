@@ -24,8 +24,6 @@ enum : uint32_t {
     CMPR = 14,
 };
 
-constexpr uint32_t MaxSide = 1024;
-
 struct BlockShape {
     uint32_t width, height, bytes;
 };
@@ -88,9 +86,9 @@ uint32_t from_ia8(uint32_t v) {
 
 /** Bits of the position in Morton order, y in the lowest one, for squares of the shorter side. */
 struct MortonTable {
-    std::array<uint32_t, MaxSide> x, y;
+    std::vector<uint32_t> x, y;
 
-    MortonTable(uint32_t width, uint32_t height) {
+    MortonTable(uint32_t width, uint32_t height) : x(width), y(height) {
         const uint32_t bits = uint32_t(std::bit_width(std::min(width, height))) - 1;
         const auto spread = [bits](uint32_t v) {
             uint32_t index = (v >> bits) << (2 * bits);

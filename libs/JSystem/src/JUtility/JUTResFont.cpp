@@ -6,6 +6,9 @@
 #include "JSystem/JUtility/JUTAssert.h"
 #include "JSystem/JUtility/JUTConsole.h"
 #include <gx.h>
+#if TARGET_VITA
+#include <algorithm>
+#endif
 
 #include "dusk/version.hpp"
 
@@ -23,6 +26,11 @@ JUTResFont::JUTResFont(const ResFONT* pFont, JKRHeap* pHeap) {
 JUTResFont::~JUTResFont() {
 #if TARGET_PC
     mJoinedTextureObject.reset();
+#endif
+#if TARGET_VITA
+    for (TGXTexObj& texture : mJoinedTextures) {
+        texture.reset();
+    }
 #endif
 
     if (mValid) {
@@ -81,6 +89,19 @@ void JUTResFont::initJoinedTexture() {
             pageCount += 1;
         }
     }
+
+#if TARGET_VITA
+    mPagesPerTexture = MaxJoinedHeight / block.textureHeight;
+    mLoadedTexture = 0;
+    for (int i = 0; i < MaxJoinedTextures && i * mPagesPerTexture < pageCount; i++) {
+        const int firstPage = i * mPagesPerTexture;
+        const u16 height = block.textureHeight * std::min(mPagesPerTexture, pageCount - firstPage);
+        GXInitTexObj(&mJoinedTextures[i], const_cast<u8*>(block.data) + firstPage * block.textureSize, block.textureWidth, height,
+                     static_cast<GXTexFmt>(block.textureFormat.host()), GX_CLAMP, GX_CLAMP, false);
+        GXInitTexObjLOD(&mJoinedTextures[i], GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, 0U, 0U, GX_ANISO_1);
+    }
+    return;
+#endif
 
     mJoinedTextureHeight = block.textureHeight * pageCount;
     GXInitTexObj(&mJoinedTextureObject, block.data, block.textureWidth,
@@ -491,7 +512,22 @@ void JUTResFont::loadImage(int code, GXTexMapID id FONT_DRAW_CTX){
         mWidth = cellCol * cellW;
         mHeight = cellRow * cellH;
 
-#if TARGET_PC
+#if TARGET_VITA
+        const int texture = std::min(pageIdx / mPagesPerTexture, MaxJoinedTextures - 1);
+        mHeight += texH * (pageIdx - texture * mPagesPerTexture);
+
+        if (!context || !context->isTextureLoaded || texture != mLoadedTexture) {
+            GXLoadTexObj(&mJoinedTextures[texture], id);
+            mJoinedTextureHeight = GXGetTexObjHeight(&mJoinedTextures[texture]);
+            mLoadedTexture = texture;
+            if (context) {
+                context->isTextureLoaded = true;
+            }
+        }
+
+        mTexPageIdx = pageIdx;
+        field_0x66 = i;
+#elif TARGET_PC
         mHeight += texH * pageIdx;
 
         if (!context || !context->isTextureLoaded) {

@@ -93,6 +93,14 @@ public:
 
     void initJoinedTexture();
 #endif
+#if TARGET_VITA
+    // The GPU of the console reads textures with up to 4096 rows. A Korean font needs four of them.
+    static const int MaxJoinedHeight = 4096;
+    static const int MaxJoinedTextures = 8;
+    TGXTexObj mJoinedTextures[MaxJoinedTextures];
+    int mPagesPerTexture;
+    int mLoadedTexture;
+#endif
 };
 
 DUSK_GAME_EXTERN u8 const JUTResFONT_Ascfont_fix12[];

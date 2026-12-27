@@ -41,6 +41,7 @@ constexpr Art Arts[] = {
     {"tt_zelda_button_y.bti", Symbol::Triangle, Look::Dark, 204},
     {"im_zelda_button_z_text.bti", Symbol::Select, Look::Empty},
     {"im_zelda_button_z_base.bti", Symbol::Select, Look::Dark},
+    {"im_z_button_02.bti", Symbol::Select, Look::Empty},
     // Between the letters of a message
     {"font_00.bti", Symbol::Cross, Look::Dark},
     {"font_01.bti", Symbol::Square, Look::Dark},

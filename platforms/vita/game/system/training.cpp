@@ -4,7 +4,6 @@
 #include "training.hpp"
 
 #include <psp2/io/fcntl.h>
-#include <psp2/io/rename.h>
 
 #include <cstdlib>
 #include <string>
@@ -21,6 +20,79 @@ void __gcov_filename_to_gcfn(const char* filename, void (*dump)(const void*, uns
 // The section that -fprofile-info-section names.
 extern const gcov_info* const __start_gcov_info[];
 extern const gcov_info* const __stop_gcov_info[];
+}
+
+// The library of the SDK lacks the part that looks at values: which function a pointer names, and the like. This
+// does what the compiler expects of it (see libgcov-profiler.c in the sources of GCC). Counts can get lost
+// between threads, which does not matter here.
+using Counter = long long;
+
+namespace {
+
+constexpr Counter MostValues = 32;
+
+struct SeenValue {
+    Counter value, count;
+    SeenValue* next;
+};
+
+/** counters: how many values there were, how many different ones are in the list, and the list. */
+void count_value(Counter* counters, Counter value) {
+    counters[0]++;
+    SeenValue*& first = *reinterpret_cast<SeenValue**>(&counters[2]);
+    SeenValue *rarest = nullptr, *last = nullptr;
+    for (SeenValue* seen = first; seen != nullptr; seen = seen->next) {
+        if (seen->value == value) {
+            seen->count++;
+            return;
+        }
+        if (rarest == nullptr || seen->count < rarest->count) {
+            rarest = seen;
+        }
+        last = seen;
+    }
+    if (counters[1] >= MostValues) {
+        if (--rarest->count < 1) {
+            *rarest = {value, 1, rarest->next};
+        }
+        return;
+    }
+    auto* const added = static_cast<SeenValue*>(std::malloc(sizeof(SeenValue)));
+    if (added != nullptr) {
+        *added = {value, 1, nullptr};
+        (last != nullptr ? last->next : first) = added;
+        counters[1]++;
+    }
+}
+
+}  // namespace
+
+extern "C" {
+struct IndirectCall {
+    void* callee;
+    Counter* counters;
+};
+IndirectCall __gcov_indirect_call;
+Counter __gcov_time_profiler_counter = 1;
+
+void __gcov_indirect_call_profiler_v4(Counter value, void* function) {
+    if (function == __gcov_indirect_call.callee) {
+        count_value(__gcov_indirect_call.counters, value);
+    }
+    __gcov_indirect_call.callee = nullptr;
+}
+void __gcov_topn_values_profiler(Counter* counters, Counter value) { count_value(counters, value); }
+void __gcov_pow2_profiler(Counter* counters, Counter value) { counters[value == 0 || (value & (value - 1)) != 0 ? 0 : 1]++; }
+void __gcov_interval_profiler(Counter* counters, Counter value, int start, unsigned steps) {
+    const Counter offset = value - start;
+    counters[offset < 0 ? steps + 1 : offset >= Counter(steps) ? steps : unsigned(offset)]++;
+}
+void __gcov_average_profiler(Counter* counters, Counter value) {
+    counters[0] += value;
+    counters[1]++;
+}
+void __gcov_ior_profiler(Counter* counters, Counter value) { *counters |= value; }
+void __gcov_merge_time_profile(Counter*, unsigned) {}  // only for files that exist already
 }
 
 namespace {
