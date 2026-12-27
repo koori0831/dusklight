@@ -9,4 +9,8 @@ inline PrelaunchState& prelaunch_state() noexcept {
     return state;
 }
 inline void return_to_prelaunch() noexcept {}
+
+struct Prelaunch {
+    static void refresh_menu_buttons() noexcept {}
+};
 }  // namespace dusk::ui
