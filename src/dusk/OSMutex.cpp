@@ -14,12 +14,20 @@
 
 #include "JSystem/JKernel/JKRHeap.h"
 
+#if TARGET_VITA
+#include "vita/threads.hpp"
+#endif
+
 // ============================================================================
 // Side-table: native mutex per OSMutex
 // ============================================================================
 
 struct PCMutexData {
+#if TARGET_VITA
+    vita::RecursiveMutex nativeMutex;
+#else
     std::recursive_mutex nativeMutex;
+#endif
 };
 
 // Lazy-initialized to avoid DLL static init crashes
@@ -32,7 +40,26 @@ static std::unordered_map<OSMutex*, std::unique_ptr<PCMutexData>>& GetMutexMap()
     return map;
 }
 
+#if TARGET_VITA
+static PCMutexData& FindMutexData(OSMutex* mutex);
+
+// Nothing else uses the links of a mutex here, so they remember where its data is. The second one
+// tells this from what was in the memory before.
 static PCMutexData& GetMutexData(OSMutex* mutex) {
+    const auto next = reinterpret_cast<uintptr_t>(mutex->link.next);
+    if (next != 0 && reinterpret_cast<uintptr_t>(mutex->link.prev) == ~next) {
+        return *reinterpret_cast<PCMutexData*>(next);
+    }
+    PCMutexData& data = FindMutexData(mutex);
+    mutex->link.next = reinterpret_cast<OSMutex*>(&data);
+    mutex->link.prev = reinterpret_cast<OSMutex*>(~reinterpret_cast<uintptr_t>(&data));
+    return data;
+}
+
+static PCMutexData& FindMutexData(OSMutex* mutex) {
+#else
+static PCMutexData& GetMutexData(OSMutex* mutex) {
+#endif
     std::lock_guard<std::mutex> lock(GetMutexMapMutex());
     auto& map = GetMutexMap();
     auto it = map.find(mutex);

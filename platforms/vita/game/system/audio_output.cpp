@@ -97,8 +97,9 @@ void render_subframe(s16* out) {
 
 void render(s16* out) {
     static u32 left = 0;  // steps left of the current frame of the sound driver
-    JASCriticalSection section;
     for (int done = 0; done < Grain; done += DSP_SUBFRAME_SIZE) {
+        // Taken for each step, since the game waits when it starts or stops a sound meanwhile
+        JASCriticalSection section;
         if (left == 0) {
             left = JASDriver::getSubFrames();
             JASAudioThread::setDSPSyncCount(left);

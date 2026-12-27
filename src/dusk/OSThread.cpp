@@ -26,6 +26,8 @@
 #include <windows.h>
 #elif __APPLE__
 #include <pthread.h>
+#elif TARGET_VITA
+#include "vita/threads.hpp"
 #endif
 
 // ============================================================================
@@ -94,7 +96,11 @@ static std::condition_variable& GetQueueCV(OSThreadQueue* queue) {
 // Thread-local current thread pointer
 // ============================================================================
 
+#if TARGET_VITA
+#define tls_currentThread (vita::thread_variables().thread)
+#else
 static thread_local OSThread* tls_currentThread = nullptr;
+#endif
 
 // ============================================================================
 // Global state
@@ -106,8 +112,13 @@ static u8        sDefaultStackEnd = OS_THREAD_STACK_MAGIC;
 
 // Global interrupt mutex (coarse-grained lock replacing interrupt disable)
 // Lazy-initialized to avoid DLL static init crashes
-static std::recursive_mutex& GetInterruptMutex() {
-    static std::recursive_mutex mtx;
+#if TARGET_VITA
+using InterruptMutex = vita::RecursiveMutex;
+#else
+using InterruptMutex = std::recursive_mutex;
+#endif
+static InterruptMutex& GetInterruptMutex() {
+    static InterruptMutex mtx;
     return mtx;
 }
 static thread_local int sInterruptLockCount = 0;
@@ -142,6 +153,9 @@ static void ThreadEntryWrapper(OSThread* thread, PCThreadData* data) {
     // Thread returned - equivalent to OSExitThread
     thread->val   = result;
     thread->state = OS_THREAD_STATE_MORIBUND;
+#if TARGET_VITA
+    vita::release_thread_variables();
+#endif
 }
 
 // ============================================================================
@@ -202,6 +216,11 @@ void OSInitThreadQueue(OSThreadQueue* queue) {
 // ============================================================================
 
 OSThread* OSGetCurrentThread(void) {
+#if TARGET_VITA
+    if (OSThread* thread = tls_currentThread) {
+        return thread;
+    }
+#endif
     // Lazy-init for main thread if __OSThreadInit hasn't been called yet
     if (tls_currentThread == nullptr) {
         __OSThreadInit();

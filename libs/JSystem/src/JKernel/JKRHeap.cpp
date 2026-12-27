@@ -47,7 +47,12 @@ DUSK_GAME_DATA JKRHeap* JKRHeap::sSystemHeap;
 #else
 #define TLS_GLOBAL_DYNAMIC
 #endif
+#if TARGET_VITA
+#include "vita/threads.hpp"
+#define sCurrentHeap (vita::thread_variables().heap)
+#else
 static thread_local TLS_GLOBAL_DYNAMIC JKRHeap* sCurrentHeap;
+#endif
 #else
 JKRHeap* JKRHeap::sCurrentHeap;
 #endif
