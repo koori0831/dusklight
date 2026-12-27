@@ -98,7 +98,7 @@ n-th with the number n in the file `period` there. `tools/framereplay/framerepla
 PC. This works in an emulator without a shader compiler, too. A captured frame holds game data: keep it to
 yourself.
 
-Known gaps: `GXPeekZ` always sees the far end, and the range adjustment of the fog is left out.
+Known gap: the range adjustment of the fog is left out.
 
 ## The scene viewer
 

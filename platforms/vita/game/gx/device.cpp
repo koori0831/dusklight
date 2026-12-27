@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "capture.hpp"
+#include "dolphin/vi/vi_internal.hpp"
 #include "draw.hpp"
 #include "gpu_clock.hpp"
 #include "gfx/depth_peek.hpp"
@@ -61,6 +63,8 @@ struct FrameSlot {
     SceGxmNotification done{};          // for the last scene of the last frame that used it
     std::vector<uint8_t*> chunks;       // vertices and indices
     std::vector<uint8_t*> released;     // textures to free once this frame is done
+    std::shared_ptr<GpuTexture> depth;  // see copy_depth
+    bool hasDepth = false;
 };
 std::array<FrameSlot, FramesInFlight> s_slots;
 std::vector<uint8_t*> s_freeChunks;
@@ -435,9 +439,7 @@ SceGxmFragmentProgram* copy_program(const std::string& expression, bool fromDept
     return it->second.program;
 }
 
-void copy_target(Target& source, const ClipRect& rect, GpuTexture& result, GXTexFmt format, bool opaque) {
-    bool fromDepth = false;
-    const std::string expression = copy_expression(format, opaque, fromDepth);
+void copy_target(Target& source, const ClipRect& rect, GpuTexture& result, const std::string& expression, bool fromDepth) {
     const bool smooth = !fromDepth && (rect.width != int32_t(result.width) || rect.height != int32_t(result.height));
     const float width = float(source.width), height = float(source.height);
     const float uv[4] = {float(rect.x) / width, float(rect.y) / height, float(rect.x + rect.width) / width, float(rect.y + rect.height) / height};
@@ -489,6 +491,31 @@ std::shared_ptr<GpuTexture> create_render_texture(uint32_t width, uint32_t heigh
     std::memset(texture->memory, 0, stride * height * 4);
     check(sceGxmTextureInitLinear(&texture->texture, texture->memory, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, width, height, 1), "sceGxmTextureInitLinear");
     return texture;
+}
+
+// For GXPeekZ. Reading the depth buffer itself would find a picture that the GPU is working on, so a small copy
+// is made of the last one, while someone asks. It can be read when the GPU is done with that frame.
+constexpr uint32_t DepthCopyWidth = 240, DepthCopyHeight = 136;
+constexpr int FramesWithDepth = 30;  // after the last question
+constexpr const char* DepthCopyExpression =
+    "z >= 1.0 ? half4(1.0, 1.0, 1.0, 1.0) : "
+    "half4(floor(z * 256.0) / 255.0, floor(frac(z * 256.0) * 256.0) / 255.0, floor(frac(z * 65536.0) * 256.0) / 255.0, 1.0)";
+std::atomic<int> s_depthAsked{0};
+std::atomic<const uint8_t*> s_depth{nullptr};
+
+void copy_depth() {
+    if (s_depthAsked.load(std::memory_order_relaxed) <= 0) {
+        return;
+    }
+    s_depthAsked.fetch_sub(1, std::memory_order_relaxed);
+    FrameSlot& now = slot();
+    if (!now.depth) {
+        now.depth = create_render_texture(DepthCopyWidth, DepthCopyHeight);
+    }
+    if (now.depth) {
+        copy_target(s_screen, {0, 0, int32_t(ScreenWidth), int32_t(ScreenHeight)}, *now.depth, DepthCopyExpression, true);
+        now.hasDepth = true;
+    }
 }
 
 /** Where the target is cleared once drawing goes on. */
@@ -587,6 +614,7 @@ bool start_device() noexcept {
     if (!create_quad_programs()) {
         Log.error("the picture stays black: no shaders");
     }
+    copy_program(DepthCopyExpression, true);  // rather now than when the sun comes up
     return true;
 }
 
@@ -614,6 +642,9 @@ void start_frame() noexcept {
         s_textures.release(memory);
     }
     now.released.clear();
+    if (std::exchange(now.hasDepth, false)) {
+        s_depth.store(now.depth->memory, std::memory_order_release);
+    }
 
     s_screen.pixels = s_display[s_back].base;
     s_screen.sync = s_sync[s_back];
@@ -637,6 +668,7 @@ void finish_frame() noexcept {
     s_target = &s_screen;
     ensure_scene();
     end_scene();
+    copy_depth();
     slot().done = s_lastScene;
     capture_frame_end();
     s_frameActive = false;
@@ -872,7 +904,9 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
     }
     end_scene();
     if (texture && texture->texture.gpu && rect.width > 0 && rect.height > 0) {
-        copy_target(*s_target, rect, *texture->texture.gpu, resolveFormat, !gx::efb_has_alpha(sourceFormat));
+        bool fromDepth = false;
+        const std::string expression = copy_expression(resolveFormat, !gx::efb_has_alpha(sourceFormat), fromDepth);
+        copy_target(*s_target, rect, *texture->texture.gpu, expression, fromDepth);
     }
     Clear clear;
     clear.rect = rect;
@@ -891,9 +925,21 @@ bool tex_copy_conv::needs_conversion(GXTexFmt) { return false; }
 
 }  // namespace aurora::gfx
 
-/** The depth under a point of the picture. Everything is far away until the GPU's depth is read back. */
-extern "C" void GXPeekZ(u16, u16, u32* z) {
-    if (z != nullptr) {
-        *z = 0xFFFFFF;
+/** The depth under a point of the picture, of up to three frames ago. */
+extern "C" void GXPeekZ(u16 x, u16 y, u32* z) {
+    using namespace vita::gx;
+    s_depthAsked.store(FramesWithDepth, std::memory_order_relaxed);
+    if (z == nullptr) {
+        return;
     }
+    const uint8_t* const depth = s_depth.load(std::memory_order_acquire);
+    const auto [width, height] = aurora::vi::configured_fb_size();
+    if (depth == nullptr || x >= width || y >= height) {
+        *z = 0;
+        return;
+    }
+    const uint32_t column = x * DepthCopyWidth / width, row = y * DepthCopyHeight / height;
+    uint32_t value = 0;  // red in the lowest byte
+    std::memcpy(&value, depth + (row * DepthCopyWidth + column) * 4, sizeof value);
+    *z = __builtin_bswap32(value) >> 8;
 }
