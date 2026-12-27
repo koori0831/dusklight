@@ -63,16 +63,18 @@ target_precompile_headers(vita_game PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_S
 set(VITA_DUSK_FILES src/d/actor/d_a_alink_dusk.cpp src/dusk/extras.c)
 foreach (name IN ITEMS OSContext OSMutex OSReport OSThread asserts autosave config dvd_asset
         game_clock game_combos game_mode globals gyro hq_minimap io language layout menu_pointer settings
-        speedrun stubs touch_camera utilities version audio/Adpcm audio/DspStub audio/DuskAudioSystem
-        audio/DuskDsp audio/JASCriticalSection
+        speedrun stubs touch_camera utilities version audio/Adpcm audio/DspStub audio/DuskDsp audio/JASCriticalSection
         interp/camera interp/frame_interpolation interp/line interp/material interp/particle
-        interp/samples interp/vertex mods/item_actor mods/item_checks mods/item_gives)
+        interp/samples interp/vertex mods/item_actor mods/item_checks mods/item_gives mods/svc/flow)
     list(APPEND VITA_DUSK_FILES src/dusk/${name}.cpp)
 endforeach ()
 foreach (name IN ITEMS batch offset_ptr string cast)
     list(APPEND VITA_DUSK_FILES src/helpers/${name}.cpp)
 endforeach ()
-file(GLOB VITA_SYSTEM_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/system/*.cpp)
+set(VITA_SYSTEM_FILES)
+foreach (name IN ITEMS action_bindings audio_output main no_desktop no_mods pad)
+    list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/${name}.cpp)
+endforeach ()
 add_library(vita_dusk OBJECT ${VITA_DUSK_FILES} ${VITA_SYSTEM_FILES}
     libs/freeverb/allpass.cpp libs/freeverb/comb.cpp libs/freeverb/revmodel.cpp)
 target_link_libraries(vita_dusk PRIVATE vita_game_flags)
@@ -86,9 +88,40 @@ set(AURORA ${CMAKE_SOURCE_DIR}/extern/aurora)
 file(GLOB VITA_AURORA_FILES CONFIGURE_DEPENDS
     ${AURORA}/lib/dolphin/gx/*.cpp ${AURORA}/lib/dolphin/gd/*.cpp ${AURORA}/lib/dolphin/mtx/*.c
     ${AURORA}/lib/dolphin/os/*.cpp ${AURORA}/lib/dolphin/thp/*.cpp ${AURORA}/lib/dolphin/AR.cpp
-    ${AURORA}/lib/card/*.cpp ${AURORA}/lib/dolphin/card.cpp)
+    ${AURORA}/lib/dolphin/dvd/*.cpp ${AURORA}/lib/card/*.cpp ${AURORA}/lib/dolphin/card.cpp)
+file(GLOB VITA_GX_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/gx/*.cpp)
 list(REMOVE_ITEM VITA_AURORA_FILES ${AURORA}/lib/dolphin/gx/GXCpu2Efb.cpp)
 add_library(vita_aurora OBJECT ${VITA_AURORA_FILES}
-    ${AURORA}/lib/gx/regs.cpp ${AURORA}/lib/gx/dl.cpp ${AURORA}/lib/gx/attr_fmt.cpp)
+    ${AURORA}/lib/gx/regs.cpp ${AURORA}/lib/gx/dl.cpp ${AURORA}/lib/gx/attr_fmt.cpp
+    ${AURORA}/lib/io.cpp ${AURORA}/lib/time.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/system/nod.cpp ${CMAKE_CURRENT_LIST_DIR}/system/log.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/system/host.cpp ${VITA_GX_FILES})
 target_link_libraries(vita_aurora PRIVATE vita_game_flags)
-target_include_directories(vita_aurora PRIVATE ${CMAKE_CURRENT_LIST_DIR}/aurora ${VITA_XXHASH_DIR})
+target_include_directories(vita_aurora PRIVATE ${CMAKE_CURRENT_LIST_DIR}/aurora
+    ${CMAKE_CURRENT_LIST_DIR}/system/nod ${AURORA}/lib ${VITA_XXHASH_DIR})
+
+# The hash containers of Abseil are not all in its headers.
+add_library(vita_abseil STATIC ${VITA_ABSEIL_DIR}/absl/container/internal/raw_hash_set.cc
+    ${VITA_ABSEIL_DIR}/absl/hash/internal/hash.cc ${VITA_ABSEIL_DIR}/absl/hash/internal/city.cc
+    ${VITA_ABSEIL_DIR}/absl/hash/internal/low_level_hash.cc)
+target_include_directories(vita_abseil PRIVATE ${VITA_ABSEIL_DIR})
+
+add_executable(dusklight_vita)
+target_link_libraries(dusklight_vita PRIVATE vita_game vita_dusk vita_aurora
+    -Wl,--gc-sections -Wl,--no-enum-size-warning
+    -Wl,--start-group ${JSYSTEM_LIBRARIES} -Wl,--end-group vita_abseil
+    fmt SDL3 m pthread
+    SceShaccCgExt SceShaccCg_stub taihen_stub
+    # Named by parts of SDL that the game never calls.
+    SceAudioIn_stub SceCamera_stub SceCommonDialog_stub SceHid_stub SceIme_stub
+    SceAudio_stub SceCtrl_stub SceDisplay_stub SceGxm_stub SceKernelDmacMgr_stub SceMotion_stub
+    ScePower_stub SceRtc_stub SceSysmodule_stub SceTouch_stub)
+
+# The package. It holds no game data: the game reads the disc image from ux0:data/dusklight_vita.
+include("${VITASDK}/share/vita.cmake" REQUIRED)
+set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")  # 365 MiB of main memory
+vita_create_self(dusklight_eboot.bin dusklight_vita UNSAFE)
+vita_create_vpk(dusklight_vita.vpk DUSKTP001 dusklight_eboot.bin
+    VERSION "00.01"
+    NAME "Dusklight Vita"
+    FILE ${CMAKE_CURRENT_LIST_DIR}/../sceneviewer/sce_sys/icon0.png sce_sys/icon0.png)

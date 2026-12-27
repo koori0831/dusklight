@@ -768,7 +768,7 @@ int mDoMch_Create() {
     #endif
     JFWSystem::setMaxStdHeap(1);
 
-    #if !DEBUG
+    #if !DEBUG && !TARGET_VITA // Not for the console: every heap address there is above 0x81800000.
     uintptr_t arenaHi = (uintptr_t)OSGetArenaHi();
     uintptr_t arenaLo = (uintptr_t)OSGetArenaLo();
 
@@ -853,7 +853,14 @@ int mDoMch_Create() {
     arenaSize -= 0xC800;
     #endif
 
-#if TARGET_PC
+#if TARGET_VITA
+    // Structures are larger than in the original, but pointers are not, and memory is limited.
+    arenaSize = 12 * 1024 * 1024;
+    commandHeapSize *= 2;
+    archiveHeapSize *= 2;
+    j2dHeapSize *= 2;
+    gameHeapSize *= 6;
+#elif TARGET_PC
     // Change heap sizes to account for 64bit pointers & extra memory available.
     arenaSize = 32 * 1024 * 1024;
     commandHeapSize *= 2;

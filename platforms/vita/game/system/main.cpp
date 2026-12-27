@@ -1,0 +1,212 @@
+// Entry point of the game on the console. The counterpart on the desktop is
+// src/m_Do/m_Do_main.cpp: this one has no window, launcher, command line or mods, and takes the disc
+// image from the memory card.
+#include "m_Do/m_Do_main.h"
+
+#include "DynamicLink.h"
+#include "JSystem/JFramework/JFWSystem.h"
+#include "JSystem/JKernel/JKRSolidHeap.h"
+#include "JSystem/JUtility/JUTConsole.h"
+#include "SSystem/SComponent/c_API_graphic.h"
+#include "c/c_dylink.h"
+#include "d/d_com_inf_game.h"
+#include "d/d_menu_window.h"
+#include "f_ap/f_ap_game.h"
+#include "f_op/f_op_actor_mng.h"
+#include "m_Do/m_Do_Reset.h"
+#include "m_Do/m_Do_audio.h"
+#include "m_Do/m_Do_controller_pad.h"
+#include "m_Do/m_Do_dvd_thread.h"
+#include "m_Do/m_Do_ext2.h"
+#include "m_Do/m_Do_graphic.h"
+#include "m_Do/m_Do_machine.h"
+
+#include "dusk/audio/DuskAudioSystem.h"
+#include "dusk/config.hpp"
+#include "dusk/dusk.h"
+#include "dusk/game_clock.h"
+#include "dusk/game_combos.h"
+#include "dusk/gyro.h"
+#include "dusk/interp/frame_interpolation.h"
+#include "dusk/logging.h"
+#include "dusk/main.h"
+#include "dusk/settings.h"
+#include "dusk/version.hpp"
+
+#include <aurora/aurora.h>
+#include <aurora/dvd.h>
+
+#include <psp2/io/dirent.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
+
+#include <algorithm>
+#include <string>
+#include <string_view>
+
+#include "../gx/renderer.hpp"
+#include "host.hpp"
+#include "log.hpp"
+
+// Memory for malloc: the game's own heaps (see host.cpp), and everything that Aurora and the C++
+// library allocate. Textures and the buffers of the GPU come from separate memory.
+unsigned int _newlib_heap_size_user = 144 * 1024 * 1024;
+unsigned int sceUserMainThreadStackSize = 1024 * 1024;
+/** Threads made with std::thread. The library's own default is 32 KiB. */
+unsigned int _pthread_stack_default_user = 256 * 1024;
+
+DUSK_GAME_DATA s8 mDoMain::developmentMode = 0;
+DUSK_GAME_DATA OSTime mDoMain::sPowerOnTime;
+DUSK_GAME_DATA OSTime mDoMain::sHungUpTime;
+DUSK_GAME_DATA u32 mDoMain::memMargin = 0xFFFFFFFF;
+DUSK_GAME_DATA char mDoMain::COPYDATE_STRING[18] = "??/??/?? ??:??:??";
+
+namespace {
+
+constexpr u32 AudioHeapSize = 0x14D800 * 2;
+
+u8 s_language = 0;
+
+bool has_ending(std::string_view name, std::string_view ending) {
+    return name.size() > ending.size() &&
+           std::equal(ending.begin(), ending.end(), name.end() - ending.size(),
+                      [](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); });
+}
+
+/** The first disc image in the package or the data folder. */
+std::string find_disc() {
+    for (const std::string folder : {std::string("app0:"), std::string(vita::DataFolder) + "/"}) {
+        const SceUID directory = sceIoDopen(folder.c_str());
+        if (directory < 0) {
+            continue;
+        }
+        std::string found;
+        SceIoDirent entry{};
+        while (found.empty() && sceIoDread(directory, &entry) > 0) {
+            if (has_ending(entry.d_name, ".iso") || has_ending(entry.d_name, ".gcm")) {
+                found = folder + entry.d_name;
+            }
+        }
+        sceIoDclose(directory);
+        if (!found.empty()) {
+            return found;
+        }
+    }
+    return {};
+}
+
+void open_disc() {
+    const std::string path = find_disc();
+    if (path.empty()) {
+        DuskLog.fatal("No disc image: copy the .iso of the GameCube disc to {}", vita::DataFolder);
+    }
+    if (!aurora_dvd_open(path.c_str())) {
+        DuskLog.fatal("Not a GameCube disc image: {}", path);
+    }
+    DuskLog.info("Disc image: {}", path);
+}
+
+/** One step of the game: input, logic, and sound. Draws too, unless drawing has its own step. */
+void run_tick(float seconds) {
+    dusk::game_clock::begin_sim_tick();
+    mDoCPd_c::read();
+    dusk::gyro::read(seconds);
+    dusk::processGameCombos();
+    fapGm_Execute();
+    mDoAud_Execute();
+    dusk::game_clock::commit_sim_tick();
+}
+
+void draw_between_ticks(bool interpolating) {
+    dusk::interp::begin_presentation(interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f);
+    fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
+    cAPIGph_Painter();
+    dusk::interp::end_presentation();
+}
+
+void run_frame() {
+    VIWaitForRetrace();
+    mDoGph_gInf_c::updateRenderSize();
+
+    const auto timing = dusk::game_clock::advance();
+    if (!timing.separatePresentation) {
+        dusk::interp::begin_frame(0.0f);
+        run_tick(timing.dt);
+        return;
+    }
+    if (timing.numSimTicks > 0) {
+        dusk::interp::begin_frame(0.0f);
+    }
+    // A pending capture of the screen has to be painted before the next tick.
+    for (int i = 0; i < timing.numSimTicks && !dMw_isCapturePending(); i++) {
+        if (timing.interpolating) {
+            dusk::interp::begin_sim_tick();
+        }
+        run_tick(dusk::game_clock::kSimPeriod);
+    }
+    draw_between_ticks(timing.interpolating);
+}
+
+void create_game() {
+    mDoMch_Create();
+    mDoGph_Create();
+    mDoCPd_c::create();
+    if (JUTConsole* console = JFWSystem::getSystemConsole()) {
+        console->setOutput(JUTConsole::OUTPUT_NONE);
+        console->setPosition(32, 42);
+    }
+    fapGm_Create();
+    fopAcM_initManager();
+    cDyl_InitAsync();
+    g_mDoAud_audioHeap = JKRCreateSolidHeap(AudioHeapSize, JKRGetCurrentHeap(), false);
+    JKRHEAP_NAME(g_mDoAud_audioHeap, "g_mDoAud_audioHeap");
+}
+
+}  // namespace
+
+u8 OSGetLanguage() {
+    return s_language;
+}
+
+int main() {
+    vita::start_host();
+
+    dusk::registerSettings();
+    dusk::ConfigPath = vita::DataFolder;
+    dusk::CachePath = vita::DataFolder;
+    dusk::config::load_from_user_preferences();
+    dusk::audio::SetMasterVolume(dusk::audio::MasterVolumeToLinear(dusk::getSettings().audio.masterVolume / 100.0f));
+    dusk::audio::SetEnableReverb(dusk::getSettings().audio.enableReverb);
+
+    if (!vita::gx::initialize()) {
+        DuskLog.fatal("Could not start the renderer");
+    }
+    open_disc();
+    dusk::IsGameLaunched = true;
+    dusk::version::init();
+    if (dusk::version::isRegionPal()) {
+        s_language = static_cast<u8>(dusk::getSettings().game.language.getValue());
+    }
+
+    OSInit();
+    mDoMain::sPowerOnTime = OSGetSystemTime();
+    static mDoRstData resetData{};
+    mDoRst::setResetData(&resetData);
+    mDoRst::offReset();
+    mDoRst::setLogoScnFlag(0);
+    dComIfG_ct();
+    mDoDvdThd::SyncWidthSound = false;
+
+    create_game();
+    DuskLog.info("The game starts");
+    dusk::game_clock::initialize();
+    while (dusk::IsRunning) {
+        aurora_update();
+        if (aurora_begin_frame()) {
+            run_frame();
+            aurora_end_frame();
+        }
+    }
+    sceKernelExitProcess(0);
+    return 0;
+}
