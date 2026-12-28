@@ -20,11 +20,13 @@
 #include "gfx/recording.hpp"
 #include "gx/gx.hpp"
 #include "gx/regs.hpp"
-#include "gx/texture.hpp"
 #include "internal.hpp"
 #include "leaves.hpp"
 #include "mesh.hpp"
+#include "registers.hpp"
+#include "stored_list.hpp"
 #include "texture_cache.hpp"
+#include "work_clock.hpp"
 
 namespace vita::gx {
 namespace {
@@ -34,78 +36,38 @@ using namespace aurora::gx;
 
 constexpr Module Log{"gx"};
 
-void readDraw(uint8_t command, uint32_t count, ByteReader& reader) noexcept {
-    const auto format = GXVtxFmt(command & GX_VAT_MASK);
-    const uint32_t size = vertex_size(format);
-    const auto vertices = reader.take(count * size);
+void readDraw(uint8_t command, uint32_t count, uint32_t vertexSize, const uint8_t* vertices) noexcept {
     if (count != 0) {
-        draw({GXPrimitive(command & GX_OPCODE_MASK), format, count, size, vertices.data()});
+        draw({GXPrimitive(command & GX_OPCODE_MASK), GXVtxFmt(command & GX_VAT_MASK), count, vertexSize, vertices});
     }
 }
 
-/** The commands that set the lights last. A material brings all eight along, mostly those of the material before. */
+/**
+ * The commands that set the lights last. A material brings all eight along, mostly those of the material before or with a
+ * change of one or two.
+ */
 struct {
     uint32_t size = 0;
     std::array<uint8_t, 1024> bytes;
 } s_lights;
 
 /** Loads a matrix or a light from the memory of the game. */
-void readIndexedLoad(uint8_t opcode, ByteReader& reader) noexcept {
+void readIndexedLoad(uint8_t opcode, uint32_t command) noexcept {
     const uint32_t type = GX_POS_MTX_ARRAY + (opcode - GX_LOAD_INDX_A) / 8u;
-    const uint32_t index = reader.read<uint16_t>();
-    const uint32_t target = reader.read<uint16_t>();
+    const uint32_t index = command >> 16, target = command & 0xFFFF;
     const uint32_t words = (target >> 12) + 1;
     const AttrArray& array = g_gxState.arrays[type];
     const uint32_t offset = index * array.stride;
     AURORA_ASSERT(array.data != nullptr && offset + words * 4 <= array.size,
                   "indexed load outside of array {}: offset {}, {} words, size {}", type, offset, words, array.size);
     s_lights.size = 0;  // it could be one of them
+    g_valueChanges |= VertexValues;
     fifo::copy_xf_data(target & 0x0FFF, static_cast<const uint8_t*>(array.data) + offset, words,
                        array.le ? std::endian::little : std::endian::big);
 }
 
-/** Sets `field` and tells if it changed. */
-template <typename T>
-bool change(T& field, T value) noexcept {
-    if (field == value) {
-        return false;
-    }
-    field = value;
-    return true;
-}
-
 const void* readPointer(ByteReader& reader) noexcept {
     return reinterpret_cast<const void*>(uintptr_t(reader.read<uint64_t>()));
-}
-
-void readArray(uint32_t attribute, ByteReader& reader) noexcept {
-    AttrArray& array = g_gxState.arrays[attribute];
-    bool changed = change(array.data, readPointer(reader));
-    changed |= change(array.size, reader.read<uint32_t>());
-    if (change(array.le, reader.read<uint8_t>() == 1)) {
-        g_gxState.dirty |= DirtyPipeline;
-    }
-    if (changed) {
-        g_gxState.dirty |= DirtyImmediates;
-    }
-}
-
-void readTexture(ByteReader& reader) noexcept {
-    const uint32_t map = reader.read<uint8_t>();
-    AURORA_ASSERT(map < MaxTextures, "texture map {}", map);
-    GXTexObj_& slot = g_gxState.loadedTextures[map];
-    bool changed = change(slot.data, readPointer(reader));
-    changed |= change(slot.mWidth, reader.read<uint32_t>());
-    changed |= change(slot.mHeight, reader.read<uint32_t>());
-    changed |= change(slot.mFormat, reader.read<uint32_t>());
-    changed |= change(slot.tlut, GXTlut(reader.read<uint32_t>()));
-    const bool mipmaps = reader.read<uint8_t>() != 0;
-    changed |= change(slot.flags, uint8_t((slot.flags & ~0x81u) | (mipmaps ? 1u : 0u)));
-    changed |= change(slot.texObjId, reader.read<uint32_t>());
-    changed |= change(slot.texDataVersion, reader.read<uint32_t>());
-    if (changed) {
-        g_gxState.dirty |= DirtyTextures;
-    }
 }
 
 void readPalette(ByteReader& reader) noexcept {
@@ -146,8 +108,12 @@ gfx::ClipRect readRectangle(ByteReader& reader) noexcept {
 /** The commands that Aurora adds to those of the hardware. */
 void readAurora(ByteReader& reader) noexcept {
     const uint16_t command = reader.read<uint16_t>();
+    if (command == RunListCommand) {
+        run_list(reader.read<uint32_t>());
+        return;
+    }
     if (command >= GX_AURORA_LOAD_ARRAYBASE && command <= (GX_AURORA_LOAD_ARRAYBASE | 0x0F)) {
-        readArray(command - GX_AURORA_LOAD_ARRAYBASE + GX_VA_POS, reader);
+        set_array(read_array(command, reader));
         return;
     }
     switch (command) {
@@ -172,9 +138,10 @@ void readAurora(ByteReader& reader) noexcept {
             g_gxState.xfRegValid.reset(reg);
         }
         g_gxState.dirty |= DirtyUniform;
+        g_valueChanges |= VertexValues;
         break;
     case GX_AURORA_LOAD_TEXOBJ:
-        readTexture(reader);
+        set_texture(read_texture(reader));
         break;
     case GX_AURORA_LOAD_TLUT:
         readPalette(reader);
@@ -222,7 +189,7 @@ void readAurora(ByteReader& reader) noexcept {
         if (bytes != 0) {
             const uint32_t size = vertex_size(GXVtxFmt(draw & GX_VAT_MASK));
             AURORA_ASSERT(size != 0 && bytes % size == 0, "a draw of {} bytes with vertices of {}", bytes, size);
-            readDraw(draw, bytes / size, reader);
+            readDraw(draw, bytes / size, size, reader.take(bytes).data());
         }
         break;
     }
@@ -247,6 +214,15 @@ void readAurora(ByteReader& reader) noexcept {
         if (!draw_shape(list)) {
             read_commands(list.data, list.size);
         }
+        break;
+    }
+    case PartCommand:
+        measure_part(reinterpret_cast<const char*>(uintptr_t(reader.read<uint32_t>())));
+        break;
+    case StoreListCommand: {
+        const uint32_t number = reader.read<uint32_t>(), size = reader.read<uint32_t>();
+        store_list(number, reader.take(size).data(), size);
+        run_list(number);
         break;
     }
     case BloomCommand: {
@@ -309,12 +285,6 @@ uint32_t load_word(const uint8_t* at) noexcept {
 
 constexpr uint32_t RegisterBytes = 5;  // of a command that sets a register of the color stages
 
-/** The registers 0xE0 to 0xE7 stand for two kinds of colors, and a bit of the value says which one. Zero: not known. */
-std::array<uint32_t, 16> s_colors{};
-
-bool is_color(uint32_t name) noexcept { return name >= 0xE0 && name <= 0xE7; }
-uint32_t& known_color(uint32_t value) noexcept { return s_colors[(value >> 24 & 7) | (value >> 20 & 8)]; }
-
 /**
  * Skips the commands that change nothing: every material sets all registers of its color stages, and most
  * of them have that value already. Returns where something else begins.
@@ -343,24 +313,15 @@ const uint8_t* skip_known(const uint8_t* at, const uint8_t* end) noexcept {
             if (known_color(value) != value) {
                 break;
             }
-        } else if (((known[name] ^ value) & mask) != 0 || !g_gxState.bpRegValid.test(name) || name == 0x52 || name == 0x65 ||
-                   name == GX_BP_REG_DRAWDONE) {
+        } else if (((known[name] ^ value) & mask) != 0) {
+            break;
+        } else if (!g_gxState.bpRegValid.test(name) || name == 0x52 || name == 0x65 || name == GX_BP_REG_DRAWDONE) {
             // A copy of the frame, the load of a palette and the end of the drawing are more than a value.
             break;
         }
         at += bytes;
     }
     return at;
-}
-
-void write_register(uint32_t value) noexcept {
-    const bool whole = g_gxState.bpRegCache[0xFE] == 0xFFFFFF;
-    fifo::handle_bp(value);
-    if (is_color(value >> 24)) {
-        known_color(value) = whole ? value : 0;
-    } else if (value >> 24 == 0x52) {
-        forget_recent_textures();
-    }
 }
 
 bool same_bytes(const uint8_t* a, const uint8_t* b, uint32_t size) noexcept {
@@ -384,24 +345,31 @@ constexpr uint32_t LightsBegin = 0x600, LightsEnd = 0x680, HeaderBytes = 5;
 
 /** Reads the commands from `at` on that set lights. Returns where something else begins, `at` itself if there are none. */
 const uint8_t* read_lights(const uint8_t* const at, const uint8_t* const end) noexcept {
-    if (s_lights.size != 0 && uint32_t(end - at) >= s_lights.size && same_bytes(at, s_lights.bytes.data(), s_lights.size)) {
-        return at + s_lights.size;
-    }
     const uint8_t* now = at;
+    std::array<uint32_t, (LightsEnd - LightsBegin) / 32> places{};
+    bool twice = false;
     while (uint32_t(end - now) >= HeaderBytes && (now[0] & GX_OPCODE_MASK) == GX_LOAD_XF_REG && now[0] < 0x80) {
-        const uint32_t header = load_word(now + 1), address = uint16_t(header), bytes = ((header >> 16) + 1) * 4;
-        if (address < LightsBegin || address >= LightsEnd || uint32_t(end - now) < HeaderBytes + bytes) {
+        const uint32_t header = load_word(now + 1), address = uint16_t(header), bytes = HeaderBytes + ((header >> 16) + 1) * 4;
+        if (address < LightsBegin || address >= LightsEnd || uint32_t(end - now) < bytes) {
             break;
         }
-        fifo::handle_xf(uint16_t(address), {now + HeaderBytes, bytes});
-        now += HeaderBytes + bytes;
+        const uint32_t place = address - LightsBegin, at32 = uint32_t(now - at);
+        twice |= (places[place / 32] >> place % 32 & 1) != 0;
+        places[place / 32] |= 1u << place % 32;
+        const bool fits = at32 + bytes <= s_lights.bytes.size();
+        if (!fits || at32 + bytes > s_lights.size || !same_bytes(now, s_lights.bytes.data() + at32, bytes)) {
+            set_stage(address, now + HeaderBytes, (bytes - HeaderBytes) / 4);
+            if (fits) {
+                std::memcpy(s_lights.bytes.data() + at32, now, bytes);
+            }
+        }
+        now += bytes;
     }
-    if (now == at) {
-        return at;
+    if (now != at) {
+        const uint32_t size = uint32_t(now - at);
+        // With two values for the same light the comparison above would take the first one for the last
+        s_lights.size = size <= s_lights.bytes.size() && !twice ? size : 0;
     }
-    const uint32_t size = uint32_t(now - at);
-    s_lights.size = size <= s_lights.bytes.size() ? size : 0;
-    std::memcpy(s_lights.bytes.data(), at, s_lights.size);
     return now;
 }
 
@@ -448,6 +416,7 @@ bool load_matrix(uint32_t address, const uint8_t* data, uint32_t words) noexcept
     const uint32x2_t any = vorr_u32(vget_low_u32(changes), vget_high_u32(changes));
     if ((vget_lane_u32(any, 0) | vget_lane_u32(any, 1)) != 0) {
         g_gxState.dirty |= DirtyUniform;
+        g_valueChanges |= VertexValues;
     }
     return true;
 }
@@ -482,68 +451,104 @@ uint32_t vertex_size(GXVtxFmt format) noexcept {
     return size;
 }
 
-ReadResult read_commands(const uint8_t* data, uint32_t size) noexcept {
-    ByteReader reader{data, size};
-    for (;;) {
-        reader.skip(size_t(skip_known(data + reader.offset(), data + size) - (data + reader.offset())));
-        if (reader.empty()) {
-            break;
-        }
-        const uint8_t command = reader.read<uint8_t>();
-        const uint8_t opcode = command & GX_OPCODE_MASK;
+ArrayUse read_array(uint32_t command, ByteReader& reader) noexcept {
+    ArrayUse use{};
+    use.attribute = command - GX_AURORA_LOAD_ARRAYBASE + GX_VA_POS;
+    use.data = readPointer(reader);
+    use.size = reader.read<uint32_t>();
+    use.littleEndian = reader.read<uint8_t>() == 1;
+    return use;
+}
+
+TextureSetting read_texture(ByteReader& reader) noexcept {
+    TextureSetting setting{};
+    setting.map = reader.read<uint8_t>();
+    setting.data = readPointer(reader);
+    setting.width = reader.read<uint32_t>();
+    setting.height = reader.read<uint32_t>();
+    setting.format = reader.read<uint32_t>();
+    setting.palette = reader.read<uint32_t>();
+    setting.mipmaps = reader.read<uint8_t>() != 0;
+    setting.object = reader.read<uint32_t>();
+    setting.version = reader.read<uint32_t>();
+    return setting;
+}
+
+ReadResult read_commands(const uint8_t* const data, uint32_t size) noexcept {
+    const uint8_t* at = data;
+    const uint8_t* const end = data + size;
+    const auto need = [&](uint32_t bytes) {
+        AURORA_ASSERT(uint32_t(end - at) >= bytes, "the command 0x{:02X} at {} of {} needs {} bytes", *at, at - data, size, bytes);
+    };
+    while ((at = skip_known(at, end)) < end) {
+        __builtin_prefetch(at + 96);
+        const uint8_t command = *at;
         if (command >= 0x80) {
-            const uint32_t count = reader.read<uint16_t>();
-            readDraw(command, count, reader);
+            need(3);
+            const uint32_t count = uint32_t(at[1] << 8 | at[2]), vertexSize = vertex_size(GXVtxFmt(command & GX_VAT_MASK));
+            need(3 + count * vertexSize);
+            readDraw(command, count, vertexSize, at + 3);
+            at += 3 + count * vertexSize;
             continue;
         }
-        switch (opcode) {
+        switch (command & GX_OPCODE_MASK) {
         case GX_NOP:
-            reader.skip(size_t(skip_nops(data + reader.offset(), data + size) - (data + reader.offset())));
+            at = skip_nops(at, end);
             break;
         case GX_LOAD_BP_REG & GX_OPCODE_MASK: {
-            const uint32_t value = reader.read<uint32_t>();
-            write_register(value);
+            need(RegisterBytes);
+            const uint32_t value = load_word(at + 1);
+            at += RegisterBytes;
+            set_register(value);
             if (value >> 24 == GX_BP_REG_DRAWDONE) {
-                return {uint32_t(reader.offset()), true};
+                return {uint32_t(at - data), true};
             }
             break;
         }
-        case GX_LOAD_CP_REG: {
-            const uint8_t address = reader.read<uint8_t>();
-            fifo::handle_cp(address, reader.read<uint32_t>());
+        case GX_LOAD_CP_REG:
+            need(6);
+            set_vertex_register(at[1], load_word(at + 2));
+            at += 6;
             break;
-        }
         case GX_LOAD_XF_REG: {
-            const uint8_t* const at = data + reader.offset() - 1;
-            if (const uint32_t lights = uint32_t(read_lights(at, data + size) - at); lights != 0) {
-                reader.skip(lights - 1);
+            need(HeaderBytes);
+            const uint32_t header = load_word(at + 1), address = uint16_t(header), words = (header >> 16) + 1;
+            need(HeaderBytes + words * 4);
+            if (address >= LightsBegin && address < LightsEnd) {
+                at = read_lights(at, end);
                 break;
             }
-            const uint32_t header = reader.read<uint32_t>();
-            const uint32_t words = (header >> 16) + 1;
-            const auto values = reader.take(words * 4);
-            if (!load_matrix(uint16_t(header), values.data(), words) && !registers_known(uint16_t(header), values.data(), words)) {
-                fifo::handle_xf(uint16_t(header), values);
+            const uint8_t* const values = at + HeaderBytes;
+            if (!load_matrix(address, values, words) && !registers_known(address, values, words)) {
+                set_stage(address, values, words);
             }
+            at += HeaderBytes + words * 4;
             break;
         }
         case GX_LOAD_INDX_A:
         case GX_LOAD_INDX_B:
         case GX_LOAD_INDX_C:
         case GX_LOAD_INDX_D:
-            readIndexedLoad(opcode, reader);
+            need(5);
+            readIndexedLoad(command & GX_OPCODE_MASK, load_word(at + 1));
+            at += 5;
             break;
         case GX_CMD_CALL_DL:
-            reader.skip(8);
+            need(9);
+            at += 9;
             break;
         case GX_CMD_INVL_VC:
             g_gxState.dirty |= DirtyImmediates;  // the game changed the arrays in place
+            at++;
             break;
-        case GX_AURORA:
+        case GX_AURORA: {
+            ByteReader reader{at + 1, size_t(end - at - 1)};
             readAurora(reader);
+            at += 1 + reader.offset();
             break;
+        }
         default:
-            Log.fatal("unknown command 0x{:02X} at {} of {}", command, reader.offset() - 1, size);
+            Log.fatal("unknown command 0x{:02X} at {} of {}", command, at - data, size);
         }
     }
     return {size, false};

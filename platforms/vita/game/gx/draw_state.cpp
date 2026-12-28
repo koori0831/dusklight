@@ -1,6 +1,9 @@
 #include "draw_state.hpp"
 
+#include <arm_neon.h>
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -58,9 +61,9 @@ bool uses_previous_coordinate() {
     return false;
 }
 
-void build_stage(DrawState& state, uint32_t index, bool chained) {
+void build_stage(FragmentSetup& setup, uint32_t index, bool chained) {
     const TevStage& s = g_gxState.tevStages[index];
-    StageKey& k = state.fragment.stage[index];
+    StageKey& k = setup.key.stage[index];
     k.colorArg = {uint8_t(s.colorPass.a), uint8_t(s.colorPass.b), uint8_t(s.colorPass.c), uint8_t(s.colorPass.d)};
     k.alphaArg = {uint8_t(s.alphaPass.a), uint8_t(s.alphaPass.b), uint8_t(s.alphaPass.c), uint8_t(s.alphaPass.d)};
     build_operation(s.colorOp, k.colorOp, k.colorBias, k.colorScale, k.colorClamp, k.colorReg);
@@ -79,12 +82,12 @@ void build_stage(DrawState& state, uint32_t index, bool chained) {
             return;
         }
         k.indirect = uint8_t(stage);
-        IndirectKey& ind = state.fragment.indirect[stage];
-        ind.coord = slot_of(state.coordMap, state.coordCount, uint8_t(from.texCoordId));
-        ind.unit = slot_of(state.unitMap, state.unitCount, uint8_t(from.texMapId));
+        IndirectKey& ind = setup.key.indirect[stage];
+        ind.coord = slot_of(setup.coordMap, setup.coordCount, uint8_t(from.texCoordId));
+        ind.unit = slot_of(setup.unitMap, setup.unitCount, uint8_t(from.texMapId));
         ind.scaleS = uint8_t(from.scaleS);
         ind.scaleT = uint8_t(from.scaleT);
-        state.alphaRead |= uint8_t(1u << ind.unit);
+        setup.alphaRead |= uint8_t(1u << ind.unit);
         k.indFormat = uint8_t(s.indTexFormat);
     };
 
@@ -108,15 +111,15 @@ void build_stage(DrawState& state, uint32_t index, bool chained) {
         return;
     }
     if (hasTexture) {
-        k.coord = slot_of(state.coordMap, state.coordCount, uint8_t(s.texCoordId));
-        k.unit = slot_of(state.unitMap, state.unitCount, uint8_t(s.texMapId));
+        k.coord = slot_of(setup.coordMap, setup.coordCount, uint8_t(s.texCoordId));
+        k.unit = slot_of(setup.unitMap, setup.unitCount, uint8_t(s.texMapId));
     }
     if (samples) {
         k.textureSwap = pack_swap(g_gxState.tevSwapTable[s.tevSwapTex]);
         const uint32_t used = (colorSample ? 0x3Fu : 0u) | (alphaSample ? 0xC0u : 0u);
         for (uint32_t i = 0; i < 4; i++) {
             if ((used >> (2 * i) & 1) != 0 && (k.textureSwap >> (2 * i) & 3) == GX_CH_ALPHA) {
-                state.alphaRead |= uint8_t(1u << k.unit);
+                setup.alphaRead |= uint8_t(1u << k.unit);
             }
         }
     }
@@ -183,16 +186,25 @@ bool from_uv(uint32_t source) {
     return source >= GX_TG_TEX0 && source <= GX_TG_TEX7;
 }
 
-void build_coordinate(DrawState& state, uint32_t index, uint32_t& picked) {
-    const uint32_t coord = state.coordMap[index];
+/** The third row of a matrix often only makes a one. */
+bool is_projective(uint32_t coord, uint32_t source) {
+    float rows[12];
+    texture_matrix(rows, coord);
+    const float one = from_uv(source) ? rows[10] + rows[11] : rows[11];
+    const bool affine = rows[8] == 0 && rows[9] == 0 && (from_uv(source) || rows[10] == 0) && std::abs(one - 1) < 1e-6f;
+    return !affine;
+}
+
+void build_coordinate(VertexSetup& setup, const FragmentSetup& fragment, uint32_t index, uint32_t& picked) {
+    const uint32_t coord = fragment.coordMap[index];
     const TcgConfig& gen = texgen(coord);
-    CoordKey& k = state.vertex.coord[index];
+    CoordKey& k = setup.key.coord[index];
     k.source = uint8_t(gen.src);
     if (gen.type == GX_TG_SRTG || gen.src == GX_TG_COLOR0 || gen.src == GX_TG_COLOR1) {
         const uint32_t channel = gen.src == GX_TG_COLOR1 ? 1 : 0;
         k.source = uint8_t(GX_TG_COLOR0 + channel);
-        if ((state.vertex.channels >> channel & 1) == 0) {
-            state.vertex.innerChannels |= uint8_t(1u << channel);
+        if ((setup.key.channels >> channel & 1) == 0) {
+            setup.key.innerChannels |= uint8_t(1u << channel);
         }
         return;
     }
@@ -201,26 +213,22 @@ void build_coordinate(DrawState& state, uint32_t index, uint32_t& picked) {
     if (g_gxState.vtxDesc[GX_VA_TEX0MTXIDX + coord] == GX_DIRECT) {
         k.matrix = 2;
         k.projective = full;
-        if (picked < state.pickedMatrix.size()) {
-            state.pickedMatrix[picked++] = uint8_t(GX_VA_TEX0MTXIDX + coord);
+        if (picked < setup.pickedMatrix.size()) {
+            setup.pickedMatrix[picked++] = uint8_t(GX_VA_TEX0MTXIDX + coord);
         }
     } else {
         k.matrix = gen.mtx != GX_IDENTITY || (gen.postMtx != GX_PTIDENTITY && !gen.normalize);
         if (k.matrix == 0) {
             k.projective = full && !from_uv(k.source);
-        } else if (full) {
-            // The third row often only makes a one.
-            float rows[12];
-            texture_matrix(rows, coord);
-            const float one = from_uv(k.source) ? rows[10] + rows[11] : rows[11];
-            const bool affine = rows[8] == 0 && rows[9] == 0 && (from_uv(k.source) || rows[10] == 0) && std::abs(one - 1) < 1e-6f;
-            k.projective = !affine;
+        } else if (full && !k.normalize) {
+            setup.checkedCoords |= uint8_t(1u << index);
         }
     }
     if (k.normalize) {
         k.projective = full;
         k.matrix = std::max<uint8_t>(k.matrix, 1);
     }
+    setup.projective |= uint8_t(k.projective << index);
 }
 
 Vec4<float> channel_color(uint32_t channel, Vec4<float> ColorChannelState::*color) {
@@ -265,7 +273,7 @@ bool is_black(const Vec4<float>& color) {
 }
 
 void light_rows(float* rows, const DrawState& state) {
-    const uint32_t places = state.vertex.lightGroups * LightGroup;
+    const uint32_t places = state.lightGroups * LightGroup;
     for (uint32_t i = 0; i < places; i++) {
         float* const column = rows + i / LightGroup * LightRows * 4 + i % LightGroup;
         const auto put = [&](uint32_t row, const Vec4<float>& value) {
@@ -288,7 +296,7 @@ void light_rows(float* rows, const DrawState& state) {
 }
 
 void light_colors(float* rows, const DrawState& state) {
-    const uint32_t places = state.vertex.lightGroups * LightGroup;
+    const uint32_t places = state.lightGroups * LightGroup;
     for (uint32_t i = 0; i < places; i++) {
         for (uint32_t channel = 0; channel < 2; channel++) {
             float* const column = rows + (i / LightGroup * LightColorRows + 4 * channel) * 4 + i % LightGroup;
@@ -303,13 +311,15 @@ void light_colors(float* rows, const DrawState& state) {
 
 /** Bit n: register n holds a value that a colour cannot have. */
 uint8_t wide_registers() {
+    static_assert(sizeof g_gxState.colorRegs == MaxTevRegs * 4 * sizeof(float) && MaxTevRegs <= 8);
+    const float32x4_t zero = vdupq_n_f32(0), one = vdupq_n_f32(1);
     uint8_t result = 0;
     for (uint32_t i = 0; i < MaxTevRegs; i++) {
-        const Vec4<float>& r = g_gxState.colorRegs[i];
-        for (int c = 0; c < 4; c++) {
-            if (r[c] < 0 || r[c] > 1) {
-                result |= uint8_t(1u << i);
-            }
+        const float32x4_t values = vld1q_f32(&g_gxState.colorRegs[i][0]);
+        const uint32x4_t outside = vorrq_u32(vcltq_f32(values, zero), vcgtq_f32(values, one));
+        const uint32x2_t any = vorr_u32(vget_low_u32(outside), vget_high_u32(outside));
+        if ((vget_lane_u32(any, 0) | vget_lane_u32(any, 1)) != 0) {
+            result |= uint8_t(1u << i);
         }
     }
     return result;
@@ -332,18 +342,21 @@ static bool keeps_known_alpha(float& alpha) {
     return known.has_value();
 }
 
-void build_fragment_state(DrawState& state) noexcept {
-    state.unitCount = state.coordCount = state.alphaRead = 0;
-    FragmentKey& k = state.fragment;
-    k = {};
+void update_alpha(DrawState& state) noexcept {
+    state.keepsAlpha = keeps_known_alpha(state.alpha);
+}
+
+FragmentSetup build_fragment_setup(bool keepsAlpha) noexcept {
+    FragmentSetup setup{};
+    FragmentKey& k = setup.key;
 
     const bool hasAlpha = efb_has_alpha(g_gxState.pixelFmt) && g_gxState.alphaUpdate;
-    state.keepsAlpha = keeps_known_alpha(state.alpha);
-    state.writesColor = g_gxState.colorUpdate || hasAlpha;
+    setup.writesColor = g_gxState.colorUpdate || hasAlpha;
     const AlphaCompare& test = g_gxState.alphaCompare;
     const bool tests = bool(test);
+    setup.usesColors = setup.writesColor || tests;
     k.alphaCompare = {GX_ALWAYS, GX_ALWAYS};
-    if (!state.writesColor && !tests) {
+    if (!setup.usesColors) {
         // Only the depth counts.
         k.stages = 1;
         StageKey& s = k.stage[0];
@@ -351,64 +364,54 @@ void build_fragment_state(DrawState& state) noexcept {
         s.alphaArg.fill(GX_CA_ZERO);
         s.colorClamp = s.alphaClamp = 1;
         s.coord = s.unit = s.channel = s.indirect = None;
-        return;
+        return setup;
     }
 
     k.stages = uint8_t(std::clamp<uint32_t>(g_gxState.numTevStages, 1, MaxStages));
     k.indirects = uint8_t(std::min<uint32_t>(g_gxState.numIndStages, MaxIndirect));
     const bool chained = uses_previous_coordinate();
     for (uint32_t i = 0; i < k.stages; i++) {
-        build_stage(state, i, chained);
+        build_stage(setup, i, chained);
     }
-    k.wideRegs = wide_registers();
     if (tests) {
         k.alphaOp = uint8_t(test.op);
         k.alphaCompare = {uint8_t(test.comp0), uint8_t(test.comp1)};
         k.alphaClass = {reference_class(test.comp0, test.ref0), reference_class(test.comp1, test.ref1)};
     }
-    if (state.writesColor) {
+    if (setup.writesColor) {
         k.fog = uint8_t(uint32_t(g_gxState.fog.type) & 7);
-        k.fogCoord = k.fog == 0 ? 0 : state.coordCount < MaxCoords ? 7 : 8;
-        k.constantAlpha = state.keepsAlpha || (hasAlpha && g_gxState.dstAlpha != UINT32_MAX);
+        k.fogCoord = k.fog == 0 ? 0 : setup.coordCount < MaxCoords ? 7 : 8;
+        k.constantAlpha = keepsAlpha || (hasAlpha && g_gxState.dstAlpha != UINT32_MAX);
     }
+    return setup;
 }
 
-void update_fragment_state(DrawState& state) noexcept {
-    // Without colours the registers do not count, see above.
-    if (state.writesColor || bool(g_gxState.alphaCompare)) {
-        state.fragment.wideRegs = wide_registers();
-    }
+void update_fragment_values(DrawState& state) noexcept {
+    state.wideRegs = state.fragment->usesColors ? wide_registers() : 0;
 }
 
-void build_vertex_state(DrawState& state) noexcept {
-    VertexKey& k = state.vertex;
-    k = {};
-    state.pickedMatrix = {None, None, None};
+VertexSetup build_vertex_setup(const FragmentSetup& fragment, bool viewSpace) noexcept {
+    VertexSetup setup{};
+    VertexKey& k = setup.key;
+    setup.pickedMatrix = {None, None, None};
     const auto has = [](GXAttr attribute) { return g_gxState.vtxDesc[attribute] != GX_NONE; };
 
-    for (uint32_t i = 0; i < state.fragment.stages; i++) {
-        if (const uint8_t channel = state.fragment.stage[i].channel; channel != None) {
+    for (uint32_t i = 0; i < fragment.key.stages; i++) {
+        if (const uint8_t channel = fragment.key.stage[i].channel; channel != None) {
             k.channels |= uint8_t(1u << channel);
         }
     }
-    k.palette = has(GX_VA_PNMTXIDX) && !state.viewSpace;
-    k.coords = state.coordCount;
-    k.fog = state.fragment.fog == 0 ? 0 : (uint32_t(g_gxState.fog.type) & 8) != 0 ? 2 : 1;
-    k.fogCoord = state.fragment.fogCoord;
+    k.palette = has(GX_VA_PNMTXIDX) && !viewSpace;
+    k.coords = fragment.coordCount;
+    k.fog = fragment.key.fog == 0 ? 0 : (uint32_t(g_gxState.fog.type) & 8) != 0 ? 2 : 1;
+    k.fogCoord = fragment.key.fogCoord;
     uint32_t picked = 0;
     for (uint32_t i = 0; i < k.coords; i++) {
-        build_coordinate(state, i, picked);
-        if (k.coord[i].projective) {
-            state.fragment.projective |= uint8_t(1u << i);
-        } else {
-            state.fragment.projective &= uint8_t(~(1u << i));
-        }
+        build_coordinate(setup, fragment, i, picked);
     }
 
-    // The lights that shine on any channel in use, without gaps and without those that are off.
+    // The lights that shine on any channel in use.
     const uint32_t channels = k.channels | k.innerChannels;
-    uint32_t lights = 0;
-    std::array<uint32_t, 4> masks{};
     bool needsNormal = false, needsBasis = false;
     for (uint32_t i = 0; i < 4; i++) {
         const ColorChannelConfig& c = g_gxState.colorChannelConfig[i];
@@ -420,9 +423,9 @@ void build_vertex_state(DrawState& state) noexcept {
         if (c.lightingEnabled) {
             out.lit = 1;
             out.vertexAmbient = c.ambSrc == GX_SRC_VTX;
-            masks[i] = uint32_t(g_gxState.colorChannelState[i].lightMask.to_ulong());
-            if (masks[i] != 0) {
-                lights |= masks[i];
+            setup.channelLights[i] = uint8_t(g_gxState.colorChannelState[i].lightMask.to_ulong());
+            if (setup.channelLights[i] != 0) {
+                setup.lights |= setup.channelLights[i];
                 out.shines = 1;
                 out.attenuation = uint8_t(c.attnFn);
                 out.diffuse = uint8_t(c.diffFn);
@@ -430,21 +433,6 @@ void build_vertex_state(DrawState& state) noexcept {
             }
         }
     }
-    state.lightCount = 0;
-    state.lightMask = state.lightAlphaMask = {};
-    for (uint32_t l = 0; l < MaxLights; l++) {
-        if ((lights >> l & 1) == 0 || is_black(g_gxState.lights[l].color)) {
-            continue;
-        }
-        const uint32_t place = state.lightCount++;
-        state.lightMap[place] = uint8_t(l);
-        for (uint32_t i = 0; i < 2; i++) {
-            state.lightMask[i] |= uint8_t((masks[i] >> l & 1) << place);
-            state.lightAlphaMask[i] |= uint8_t((masks[i + 2] >> l & 1) << place);
-        }
-    }
-    // At least one: a light that goes out must not lead to another program.
-    k.lightGroups = lights == 0 ? 0 : state.lightCount > LightGroup ? 2 : 1;
 
     const auto usesColor = [&](uint32_t channel) {
         const ChannelKey &rgb = k.channel[channel], &a = k.channel[channel + 2];
@@ -465,6 +453,53 @@ void build_vertex_state(DrawState& state) noexcept {
     if (has(GX_VA_NRM)) {
         k.normal = needsBasis ? 2 : needsNormal ? 1 : 0;
     }
+    return setup;
+}
+
+void update_vertex_values(DrawState& state) noexcept {
+    const VertexSetup& setup = *state.vertex;
+    state.projective = setup.projective;
+    for (uint32_t coords = setup.checkedCoords; coords != 0; coords &= coords - 1) {
+        const uint32_t i = uint32_t(std::countr_zero(coords));
+        if (is_projective(state.fragment->coordMap[i], setup.key.coord[i].source)) {
+            state.projective |= uint8_t(1u << i);
+        }
+    }
+
+    // Without gaps, and without the lights that are off.
+    state.lightCount = 0;
+    state.lightMask = state.lightAlphaMask = {};
+    for (uint32_t lights = setup.lights; lights != 0; lights &= lights - 1) {
+        const uint32_t light = uint32_t(std::countr_zero(lights));
+        if (is_black(g_gxState.lights[light].color)) {
+            continue;
+        }
+        const uint32_t place = state.lightCount++;
+        state.lightMap[place] = uint8_t(light);
+        for (uint32_t i = 0; i < 2; i++) {
+            state.lightMask[i] |= uint8_t((setup.channelLights[i] >> light & 1) << place);
+            state.lightAlphaMask[i] |= uint8_t((setup.channelLights[i + 2] >> light & 1) << place);
+        }
+    }
+    // At least one: a light that goes out must not lead to another program.
+    state.lightGroups = setup.lights == 0 ? 0 : state.lightCount > LightGroup ? 2 : 1;
+}
+
+FragmentKey DrawState::fragment_key() const {
+    FragmentKey key = fragment->key;
+    key.wideRegs = wideRegs;
+    key.projective = projective;
+    key.blackTexels = blackTexels;
+    return key;
+}
+
+VertexKey DrawState::vertex_key() const {
+    VertexKey key = vertex->key;
+    key.lightGroups = lightGroups;
+    for (uint32_t i = 0; i < key.coords; i++) {
+        key.coord[i].projective = projective >> i & 1;
+    }
+    return key;
 }
 
 const float* uniform_values(const UniformUse& use, const DrawState& state, UniformScratch& scratch) noexcept {
@@ -494,13 +529,13 @@ const float* uniform_values(const UniformUse& use, const DrawState& state, Unifo
     case Uniform::TexturePalette:
         return direct(g_gxState.texMtxs);
     case Uniform::TextureMatrix:
-        for (uint32_t i = 0; i < state.coordCount; i++) {
-            texture_matrix(scratch + 12 * i, state.coordMap[i]);
+        for (uint32_t i = 0; i < state.fragment->coordCount; i++) {
+            texture_matrix(scratch + 12 * i, state.fragment->coordMap[i]);
         }
         return scratch;
     case Uniform::PostMatrix:
-        for (uint32_t i = 0; i < state.coordCount; i++) {
-            const TcgConfig& gen = texgen(state.coordMap[i]);
+        for (uint32_t i = 0; i < state.fragment->coordCount; i++) {
+            const TcgConfig& gen = texgen(state.fragment->coordMap[i]);
             const Mat3x4<float>& post = gen.postMtx == GX_PTIDENTITY ?
                                             IdentityMatrix :
                                             g_gxState.ptTexMtxs[(uint32_t(gen.postMtx) - GX_PTTEXMTX0) / 3 % MaxPTTexMtx];
@@ -553,7 +588,7 @@ const float* uniform_values(const UniformUse& use, const DrawState& state, Unifo
         return scratch;
     case Uniform::CoordScale:
         for (uint32_t i = 0; i < MaxCoords; i++) {
-            const TexCoordScale& scale = g_gxState.texCoordScales[i < state.coordCount ? state.coordMap[i] : 0];
+            const TexCoordScale& scale = g_gxState.texCoordScales[i < state.fragment->coordCount ? state.fragment->coordMap[i] : 0];
             scratch[4 * i] = float(scale.scaleS) + 1;
             scratch[4 * i + 1] = float(scale.scaleT) + 1;
             scratch[4 * i + 2] = scratch[4 * i + 3] = 0;
@@ -561,7 +596,7 @@ const float* uniform_values(const UniformUse& use, const DrawState& state, Unifo
         return scratch;
     case Uniform::TexelSize:
         for (uint32_t i = 0; i < MaxUnits; i++) {
-            const GXTexObj_& texture = g_gxState.loadedTextures[i < state.unitCount ? state.unitMap[i] : 0];
+            const GXTexObj_& texture = g_gxState.loadedTextures[i < state.fragment->unitCount ? state.fragment->unitMap[i] : 0];
             scratch[4 * i] = 1.0f / float(std::max(texture.width(), 1u));
             scratch[4 * i + 1] = 1.0f / float(std::max(texture.height(), 1u));
             scratch[4 * i + 2] = scratch[4 * i + 3] = 0;

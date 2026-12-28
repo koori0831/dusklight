@@ -343,6 +343,20 @@ inline u8 twoValueLineInterpolation(u8 param_0, u8 param_1, f32 param_2) {
     return ((f32)param_0 + (param_2 * ((f32)param_1 - (f32)param_0)));
 }
 
+#if TARGET_VITA
+namespace {
+struct MapView {
+    const void* map;
+    const void* texture;
+    f32 centerX, centerZ, width, height;
+    int room, floor, type;
+    s32 playerX, playerZ, playerAngle;
+
+    bool operator==(const MapView&) const = default;
+};
+}  // namespace
+#endif
+
 void renderingAmap_c::draw() {
     f32 tmp = ((f32)(g_Counter.mCounter0 % dMap_HIO_prm_res_dst_s::m_res->field_0x1aa) /
                (f32)dMap_HIO_prm_res_dst_s::m_res->field_0x1aa);
@@ -377,6 +391,24 @@ void renderingAmap_c::draw() {
         twoValueLineInterpolation(dMap_HIO_prm_res_dst_s::m_res->field_0x1a3,
                                   dMap_HIO_prm_res_dst_s::m_res->field_0x1a7, tmp);
     setAmapPaletteColor(0x2E, temp_r31, temp_r30, temp_r29, temp_r28);
+
+#if TARGET_VITA
+    // The texture of the map stays as it is until something on it moves by half of a texel. Doors and other marks can
+    // wait for the next turn. The colors above are not in the texture.
+    const u32 MarksPeriod = 4;
+    const f32 step = mCmPerTexel * 0.5f;
+    const Vec player = dMapInfo_n::getMapPlayerPos();
+    const MapView view = {this,          field_0x4,      mPosX,         mPosZ,
+                          field_0x8,     field_0xc,      mRoomNoSingle, mRenderedFloor,
+                          getDispType(), s32(player.x / step), s32(player.z / step), dMapInfo_n::getMapPlayerAngleY() >> 9};
+    static MapView last;
+    static u32 age;
+    if (isDraw() && ++age < MarksPeriod && view == last) {
+        return;
+    }
+    last = view;
+    age = 0;
+#endif
 
     GX_DEBUG_GROUP(renderingDAmap_c::draw);
 }

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../gx/drawing_thread.hpp"
 #include "dusk/logging.h"
 
 #define PROCS_DUMP_NAMES 1
@@ -57,11 +58,18 @@ Site* Zone::enter(Site& site) noexcept {
     }
     site.calls++;
     switch_to(site);
+    if (site.name != nullptr) {
+        gx::start_part(site.name);
+    }
     return outer;
 }
 
 void Zone::leave(Site& outer) noexcept {
+    const bool named = s_current->name != nullptr;
     switch_to(outer);
+    if (named) {
+        gx::start_part(outer.name != nullptr ? outer.name : s_rest.name);
+    }
 }
 
 Site& process_site(int number, bool draws) noexcept {
@@ -77,12 +85,14 @@ void count_frame() {
     static uint32_t frames = 0, measured = 0;
     if (g_measures) {
         switch_to(s_rest);
+        gx::start_part(nullptr);
         measured++;
     }
     frames++;
     g_measures = frames % MeasuredPeriod == 0;
     if (g_measures) {
         s_last = sceKernelGetProcessTimeWide();
+        gx::start_part(s_rest.name);
     }
     if (frames < ReportPeriod) {
         return;

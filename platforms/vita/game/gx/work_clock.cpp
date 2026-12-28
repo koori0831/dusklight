@@ -2,7 +2,11 @@
 
 #include <psp2/kernel/processmgr.h>
 
+#include <algorithm>
 #include <utility>
+#include <vector>
+
+#include "drawing_thread.hpp"
 
 namespace vita::gx {
 namespace {
@@ -13,6 +17,15 @@ std::array<uint32_t, Works> s_times{};
 uint32_t s_frames = 0;
 Work s_current = Work::Commands;
 uint64_t s_last = 0;
+
+struct Parts {
+    std::vector<PartTime> times;  // sums
+    const char* current = nullptr;
+    uint64_t start = 0;
+    uint32_t waited = 0;  // at the start
+    uint32_t frames = 0;
+};
+Parts s_parts;
 
 }  // namespace
 
@@ -42,6 +55,33 @@ std::array<float, Works> take_work_times() noexcept {
     }
     s_times = {};
     s_frames = 0;
+    return result;
+}
+
+void measure_part(const char* name) noexcept {
+    const uint64_t now = sceKernelGetProcessTimeWide();
+    const uint32_t waited = all_waiting_time();
+    if (s_parts.current != nullptr) {
+        auto place = std::ranges::find(s_parts.times, s_parts.current, &PartTime::name);
+        if (place == s_parts.times.end()) {
+            place = s_parts.times.insert(place, {s_parts.current, 0});
+        }
+        place->time += float(uint32_t(now - s_parts.start) - std::min(uint32_t(now - s_parts.start), waited - s_parts.waited));
+        s_parts.frames += name == nullptr ? 1 : 0;
+    }
+    s_parts.current = name;
+    s_parts.start = now;
+    s_parts.waited = waited;
+}
+
+std::span<const PartTime> take_part_times() noexcept {
+    static std::vector<PartTime> result;
+    result = std::exchange(s_parts.times, {});
+    for (PartTime& part : result) {
+        part.time /= float(std::max(s_parts.frames, 1u));
+    }
+    s_parts.frames = 0;
+    std::ranges::sort(result, std::ranges::greater{}, &PartTime::time);
     return result;
 }
 

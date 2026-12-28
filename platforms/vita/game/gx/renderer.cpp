@@ -12,12 +12,14 @@
 #include "../system/log.hpp"
 #include "device.hpp"
 #include "draw.hpp"
+#include "draw_setups.hpp"
 #include "drawing_thread.hpp"
 #include "gpu_clock.hpp"
 #include "gx/fifo.hpp"
 #include "gx/gx.hpp"
 #include "internal.hpp"
 #include "mesh.hpp"
+#include "stored_list.hpp"
 #include "texture_cache.hpp"
 #include "work_clock.hpp"
 
@@ -26,9 +28,11 @@ namespace {
 
 constexpr aurora::Module Log{"frame"};
 constexpr uint32_t ReportPeriod = 300;  // frames
+constexpr size_t MostParts = 14;
 
 std::atomic<uint32_t> s_idle{0};  // microseconds
 bool s_ready = false;
+uint32_t s_pictures = 0;
 
 // Everything below runs on the drawing thread.
 
@@ -60,6 +64,13 @@ void write_report(uint64_t now) {
              "scenes {:.1f}; waits for the GPU {:.1f}",
              time(rest(all, s_report.drawingIdle + s_report.gpuWaits)), work(Work::Commands), work(Work::States), work(Work::Textures),
              work(Work::Uniforms), work(Work::Vertices), work(Work::Meshes), work(Work::Calls), work(Work::Scenes), time(s_report.gpuWaits));
+    if (const std::span<const PartTime> parts = take_part_times(); !parts.empty()) {
+        std::string text;
+        for (const PartTime& part : parts.first(std::min(parts.size(), MostParts))) {
+            fmt::format_to(std::back_inserter(text), "{}{} {:.2f}", text.empty() ? "" : ", ", part.name, part.time / 1000);
+        }
+        Log.info("drawing by part of the picture: {}", text);
+    }
     const DrawCounts& counts = s_report.counts;
     const TextureCounts textures = take_texture_counts();
     Log.info("per frame {:.0f} draws, {:.0f} states and {:.0f} updates, {:.0f} batches, {:.0f} vertices, {:.0f} meshes with {:.0f} indices, {:.1f} KiB of "
@@ -118,6 +129,8 @@ void first_job() {
     start_frame();
     age_textures();
     age_meshes();
+    age_lists();
+    limit_setups();
     aurora::gx::g_gxState.dirty = aurora::gx::DirtyAll;
 }
 
@@ -137,6 +150,7 @@ bool initialize() {
 }
 
 void begin_frame() {
+    s_pictures++;
     run_on_drawing_thread(first_job);
     aurora::gx::fifo::begin_frame();
 }
@@ -145,6 +159,8 @@ void end_frame() {
     aurora::gx::fifo::end_frame();
     run_on_drawing_thread(last_job);
 }
+
+uint32_t pictures_begun() noexcept { return s_pictures; }
 
 void add_idle_time(uint64_t time) noexcept {
     s_idle.fetch_add(uint32_t(time), std::memory_order_relaxed);

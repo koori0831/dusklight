@@ -7,6 +7,9 @@
 #include <gd/GDBase.h>
 #include <mtx.h>
 #include <stdint.h>
+#if TARGET_VITA
+#include <vita/known_list.hpp>
+#endif
 
 class J3DMatPacket;
 
@@ -122,7 +125,12 @@ public:
     void beginPatch();
     u32 endPatch();
 
-    u8* getDisplayList(int idx) { return (u8*)mpDisplayList[idx]; }
+    u8* getDisplayList(int idx) {
+#if TARGET_VITA
+        mKnown.changed();  // who asks for it writes into it
+#endif
+        return (u8*)mpDisplayList[idx];
+    }
     u32 getDisplayListSize() { return mSize; }
 
     static DUSK_GAME_DATA GDLObj sGDLObj;
@@ -131,6 +139,9 @@ public:
     /* 0x0 */ void* mpDisplayList[2];
     /* 0x8 */ u32 mSize;
     /* 0xC */ u32 mMaxSize;
+#if TARGET_VITA
+    mutable vita::KnownList mKnown;
+#endif
 };  // Size: 0x10
 
 /**
@@ -218,7 +229,7 @@ public:
     void beginDL() { mpDisplayListObj->beginDL(); }
     void endDL() { mpDisplayListObj->endDL(); }
 
-    void* getDisplayList(int i) { return mpDisplayListObj->mpDisplayList[i]; }
+    void* getDisplayList(int i) { return mpDisplayListObj->getDisplayList(i); }
     u32 getDisplayListSize() const { return mpDisplayListObj->mSize; } 
 
     enum {

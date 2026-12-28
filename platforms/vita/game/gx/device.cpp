@@ -934,16 +934,20 @@ uint8_t* allocate_frame_memory(uint32_t size, uint32_t alignment) noexcept {
     return slot().chunks.back() + start;
 }
 
-void bind_vertex_program(const SceGxmVertexProgram* program) noexcept {
-    if (std::exchange(s_bound.vertex, program) != program) {
-        sceGxmSetVertexProgram(s_context, program);
+bool bind_vertex_program(const SceGxmVertexProgram* program) noexcept {
+    if (std::exchange(s_bound.vertex, program) == program) {
+        return false;
     }
+    sceGxmSetVertexProgram(s_context, program);
+    return true;
 }
 
-void bind_fragment_program(const SceGxmFragmentProgram* program) noexcept {
-    if (std::exchange(s_bound.fragment, program) != program) {
-        sceGxmSetFragmentProgram(s_context, program);
+bool bind_fragment_program(const SceGxmFragmentProgram* program) noexcept {
+    if (std::exchange(s_bound.fragment, program) == program) {
+        return false;
     }
+    sceGxmSetFragmentProgram(s_context, program);
+    return true;
 }
 
 void bind_depth(SceGxmDepthFunc function, bool writes) noexcept {

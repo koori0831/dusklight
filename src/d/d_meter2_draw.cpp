@@ -31,6 +31,11 @@
 #include "dusk/version.hpp"
 
 #include "d/d_meter2.h"
+#if TARGET_VITA
+#include <vita/steady_commands.hpp>
+
+static vita::SteadyCommands l_commands;
+#endif
 
 #include <algorithm>
 
@@ -235,6 +240,9 @@ dMeter2Draw_c::dMeter2Draw_c(JKRExpHeap* mp_heap) {
 }
 
 dMeter2Draw_c::~dMeter2Draw_c() {
+#if TARGET_VITA
+    l_commands.forget();
+#endif
     dComIfGp_getMsgDtArchive(0)->removeResource(dMeter2Info_getMsgResource());
     dComIfGp_getMsgDtArchive(0)->removeResource(dMeter2Info_getMsgUnitResource());
     dComIfGp_getItemIconArchive()->removeResourceAll();
@@ -719,6 +727,15 @@ void dMeter2Draw_c::draw() {
             meter->presentAnims();
         }
     }
+#endif
+
+#if TARGET_VITA
+    if (l_commands.repeat()) {
+        return;
+    }
+    const struct End {
+        ~End() { l_commands.end(); }
+    } end;
 #endif
 
     J2DGrafContext* graf_ctx = dComIfGp_getCurrentGrafPort();

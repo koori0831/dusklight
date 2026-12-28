@@ -294,7 +294,7 @@ void VertexDecoder::prepare(GXVtxFmt format, const DrawState& state, const Verte
             };
             byte(GX_VA_PNMTXIDX, 0, &convert_byte<Column>);
             for (uint32_t i = 0; i < 3; i++) {
-                byte(GXAttr(state.pickedMatrix[i]), i + 1, &convert_texture_matrix<Column>);
+                byte(GXAttr(state.vertex->pickedMatrix[i]), i + 1, &convert_texture_matrix<Column>);
             }
             break;
         }

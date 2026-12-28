@@ -206,7 +206,7 @@ Shape* find_shape(const ShapeList& list) noexcept {
 }
 
 const Mesh* find_mesh(Shape& shape, const ShapeList& list, const DrawState& state, const VertexLayout& layout, bool& isNew) noexcept {
-    Mesh::Source source{layout, {state.pickedMatrix[0], state.pickedMatrix[1], state.pickedMatrix[2]}, {}};
+    Mesh::Source source{layout, {state.vertex->pickedMatrix[0], state.vertex->pickedMatrix[1], state.vertex->pickedMatrix[2]}, {}};
     for (uint32_t i = GX_VA_POS; i <= GX_VA_TEX7; i++) {
         const GXAttrType type = g_gxState.vtxDesc[i];
         source.arrays[i - GX_VA_POS] = type == GX_INDEX8 || type == GX_INDEX16 ? g_gxState.arrays[i].data : nullptr;

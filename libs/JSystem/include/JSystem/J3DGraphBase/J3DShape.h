@@ -8,6 +8,9 @@
 #include "global.h"
 #include <mtx.h>
 #include "helpers/endian_gx.hpp"
+#if TARGET_VITA
+#include <vita/known_list.hpp>
+#endif
 
 class J3DShapeMtx;
 
@@ -170,7 +173,12 @@ public:
     }
 
     void* getVcdVatCmd() { return mVcdVatCmd; }
-    void setVcdVatCmd(void* pVatCmd) { mVcdVatCmd = (u8*)pVatCmd; }
+    void setVcdVatCmd(void* pVatCmd) {
+        mVcdVatCmd = (u8*)pVatCmd;
+#if TARGET_VITA
+        mKnownVcdVat.changed();
+#endif
+    }
     void show() { offFlag(J3DShpFlag_Visible); }
     void hide() { onFlag(J3DShpFlag_Visible); }
 
@@ -222,6 +230,7 @@ private:
     /* 0x2C */ u8* mVcdVatCmd;
 #if TARGET_VITA
     u32 mVcdVatSize = kVcdVatDLSize;  // what is in use of it
+    mutable vita::KnownList mKnownVcdVat;
 #endif
     /* 0x30 */ GXVtxDescList* mVtxDesc;
     /* 0x34 */ bool mHasNBT;

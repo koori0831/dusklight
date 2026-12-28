@@ -53,6 +53,7 @@ std::atomic<uint32_t> sPublished{0}, sProcessed{0};
 std::atomic<bool> sReaderSleeps{false}, sWriterSleeps{false};
 SceUID sReaderWake = -1, sWriterWake = -1;
 std::atomic<uint32_t> sReaderIdle{0}, sWriterIdle{0};  // microseconds
+uint32_t sReaderIdleSinceStart = 0;
 
 /** Waits until there is something after `processed`. Between the draws of a frame that takes no sleep. */
 uint32_t waitForCommands(uint32_t processed) noexcept {
@@ -69,7 +70,9 @@ uint32_t waitForCommands(uint32_t processed) noexcept {
         }
         sReaderSleeps.store(false);
     }
-    sReaderIdle.fetch_add(uint32_t(sceKernelGetProcessTimeWide() - start), std::memory_order_relaxed);
+    const auto idle = uint32_t(sceKernelGetProcessTimeWide() - start);
+    sReaderIdle.fetch_add(idle, std::memory_order_relaxed);
+    sReaderIdleSinceStart += idle;
     return published;
 }
 
@@ -216,6 +219,19 @@ void run_on_drawing_thread(void (*function)()) noexcept {
 
 void wait_for_drawing_thread() noexcept {
     fifo::drain();
+}
+
+void start_part(const char* name) noexcept {
+    if (fifo::detail::sInDisplayList) {
+        return;
+    }
+    fifo::write_u8(CommandPrefix);
+    fifo::write_u16(PartCommand);
+    fifo::write_u32(uint32_t(reinterpret_cast<uintptr_t>(name)));
+}
+
+uint32_t all_waiting_time() noexcept {
+    return fifo::sReaderIdleSinceStart;
 }
 
 uint32_t take_drawing_idle_time() noexcept {

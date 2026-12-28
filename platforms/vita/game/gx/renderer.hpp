@@ -14,6 +14,9 @@ bool initialize();
 void begin_frame();
 void end_frame();
 
+/** On the side of the game. The drawing thread counts them on its own, see frame_number. */
+uint32_t pictures_begun() noexcept;
+
 /** For the report in the log: time that the game spent waiting for the next frame, in microseconds. */
 void add_idle_time(uint64_t time) noexcept;
 

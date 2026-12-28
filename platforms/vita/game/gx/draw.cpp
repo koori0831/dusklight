@@ -16,13 +16,14 @@
 #include "command_reader.hpp"
 #include "copy.hpp"
 #include "device.hpp"
-#include "draw_state.hpp"
+#include "draw_setups.hpp"
 #include "gpu_memory.hpp"
 #include "gx/gx.hpp"
 #include "gfx/recording.hpp"
 #include "internal.hpp"
 #include "leaves.hpp"
 #include "mesh.hpp"
+#include "registers.hpp"
 #include "shader_cache.hpp"
 #include "shader_list.hpp"
 #include "texture_cache.hpp"
@@ -31,6 +32,32 @@
 #include "work_clock.hpp"
 
 namespace vita::gx {
+
+struct BoundUniform {
+    UniformUse use;
+    const SceGxmProgramParameter* parameter;  // null if the compiler found no use for it
+    uint32_t offset;                          // in the default uniform buffer, in floats
+    uint32_t floats;                          // the compiler can keep less than the text asks for
+    bool plain;                               // the floats lie in the buffer as they are
+};
+
+struct Shader {
+    uint64_t hash = 0;
+    ProgramState state = ProgramState::Pending;
+    uint32_t looked = 0;  // finished_programs() when it was last pending
+    Program program;
+    std::vector<BoundUniform> uniforms;
+    bool hasBuffer = false;
+    std::string glsl;  // for a capture
+};
+
+struct FragmentShader : Shader {};
+
+struct VertexShader : Shader {
+    VertexLayout layout;
+    SceGxmVertexProgram* patched = nullptr;
+};
+
 namespace {
 
 using namespace aurora::gx;
@@ -52,31 +79,8 @@ constexpr bool DryRun = false;
 // ---------------------------------------------------------------------------------------------
 // Programs
 
-struct BoundUniform {
-    UniformUse use;
-    const SceGxmProgramParameter* parameter;  // null if the compiler found no use for it
-    uint32_t offset;                          // in the default uniform buffer, in floats
-    uint32_t floats;                          // the compiler can keep less than the text asks for
-    bool plain;                               // the floats lie in the buffer as they are
-};
-
-struct Shader {
-    uint64_t hash = 0;
-    ProgramState state = ProgramState::Pending;
-    uint32_t looked = 0;  // finished_programs() when it was last pending
-    Program program;
-    std::vector<BoundUniform> uniforms;
-    bool hasBuffer = false;
-    std::string glsl;  // for a capture
-};
-
-struct VertexShader : Shader {
-    VertexLayout layout;
-    SceGxmVertexProgram* patched = nullptr;
-};
-
 std::unordered_map<uint64_t, VertexShader> s_vertexShaders;             // by the hash of the key
-std::unordered_map<uint64_t, Shader> s_fragmentShaders;                 // by the hash of the key
+std::unordered_map<uint64_t, FragmentShader> s_fragmentShaders;         // by the hash of the key
 std::unordered_map<uint64_t, SceGxmFragmentProgram*> s_fragmentPrograms;  // by both shaders and the blending
 
 void request_shader(Shader& shader, ShaderText&& text, bool fragment) {
@@ -150,39 +154,37 @@ void update_vertex_shader(VertexShader& shader, bool wait) {
           "vertex program");
 }
 
-VertexShader& find_vertex_shader(const VertexKey& key) {
-    static VertexKey lastKey;
-    static VertexShader* last = nullptr;
-    if (last != nullptr && std::memcmp(&lastKey, &key, sizeof key) == 0) {
-        return *last;
+VertexShader& find_vertex_shader(const DrawState& state) {
+    const uint32_t variation = state.lightGroups | uint32_t(state.projective) << 8;
+    if (VertexShader* const known = state.vertex->shaders.find(variation)) {
+        return *known;
     }
+    const VertexKey key = state.vertex_key();
     const auto [it, isNew] = s_vertexShaders.try_emplace(XXH3_64bits(&key, sizeof key));
     VertexShader& shader = it->second;
-    lastKey = key;
-    last = &shader;
     if (isNew) {
         remember_shader(key);
         request_shader(shader, write_vertex_shader(key), false);
         shader.layout = vertex_layout(key);
     }
+    state.vertex->shaders.add(variation, &shader);
     return shader;
 }
 
-Shader& find_fragment_shader(const FragmentKey& key) {
-    static FragmentKey lastKey;
-    static Shader* last = nullptr;
-    const uint32_t size = key.size();
-    if (last != nullptr && lastKey.stages == key.stages && std::memcmp(&lastKey, &key, size) == 0) {
-        return *last;
+FragmentShader& find_fragment_shader(const DrawState& state) {
+    const uint32_t variation = state.wideRegs | uint32_t(state.projective) << 8 | uint32_t(state.blackTexels) << 16;
+    if (FragmentShader* const known = state.fragment->shaders.find(variation)) {
+        return *known;
     }
-    const auto [it, isNew] = s_fragmentShaders.try_emplace(XXH3_64bits(&key, size));
-    std::memcpy(&lastKey, &key, size);
-    last = &it->second;
+    const FragmentKey key = state.fragment_key();
+    const auto [it, isNew] = s_fragmentShaders.try_emplace(XXH3_64bits(&key, key.size()));
+    FragmentShader& shader = it->second;
     if (isNew) {
         remember_shader(key);
-        request_shader(it->second, write_fragment_shader(key), true);
+        request_shader(shader, write_fragment_shader(key), true);
     }
-    return it->second;
+    state.fragment->shaders.add(variation, &shader);
+    return shader;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -267,7 +269,7 @@ Blend current_blend(const DrawState& state) {
     default:
         break;
     }
-    if (state.fragment.constantAlpha == 0) {
+    if (state.fragment->key.constantAlpha == 0) {
         blend.alphaSource = for_alpha(blend.source);
         blend.alphaTarget = for_alpha(blend.target);
     }
@@ -317,6 +319,15 @@ struct Batch {
 Batch s_batch;
 DrawState s_state;
 VertexDecoder s_decoder;
+
+/** What the uniforms that the GPU has stand for. The values are those of `g_valueChanges` ago. */
+struct UniformSource {
+    const VertexSetup* vertex = nullptr;
+    const FragmentSetup* fragment = nullptr;
+    float alpha = 0;
+    uint32_t scene = 0;
+};
+UniformSource s_uniforms;
 
 std::array<SceGxmTexture, MaxUnits> s_boundTextures;
 uint32_t s_boundTextureScene = 0;
@@ -377,14 +388,29 @@ void set_uniforms(const Shader& shader, bool fragment) {
     }
 }
 
+/** Sets those that may have changed since the last draw. */
+void set_uniforms(const VertexShader& vertex, const Shader& fragment) {
+    const uint8_t changes = std::exchange(g_valueChanges, uint8_t(0));
+    const bool sameScene = s_uniforms.scene == scene_number() && !capturing();
+    if (!sameScene || s_uniforms.vertex != s_state.vertex || (changes & VertexValues) != 0) {
+        set_uniforms(vertex, false);
+    }
+    if (!sameScene || s_uniforms.fragment != s_state.fragment || s_uniforms.alpha != s_state.alpha || (changes & FragmentValues) != 0) {
+        set_uniforms(fragment, true);
+    }
+    s_uniforms = {s_state.vertex, s_state.fragment, s_state.alpha, scene_number()};
+}
+
 std::array<SceGxmTexture, MaxUnits> find_textures() {
     const Working working(Work::Textures);
     std::array<SceGxmTexture, MaxUnits> textures;
-    for (uint32_t i = 0; i < s_state.unitCount; i++) {
-        const TextureUse use = find_texture(s_state.unitMap[i], s_state.alphaRead >> i & 1);
+    const FragmentSetup& setup = *s_state.fragment;
+    s_state.blackTexels = 0;
+    for (uint32_t i = 0; i < setup.unitCount; i++) {
+        const TextureUse use = find_texture(setup.unitMap[i], setup.alphaRead >> i & 1);
         textures[i] = use.texture;
         if (use.blackTexels) {
-            s_state.fragment.blackTexels |= uint8_t(1u << i);
+            s_state.blackTexels |= uint8_t(1u << i);
         }
     }
     return textures;
@@ -396,16 +422,20 @@ bool set_up(bool wide) {
     if (!wide && g_gxState.cullMode == GX_CULL_ALL) {
         return false;
     }
-    build_fragment_state(s_state);
-    if (!s_state.writesColor && !writesDepth) {
+    update_alpha(s_state);
+    s_state.fragment = &find_fragment_setup(s_state.keepsAlpha);
+    if (!s_state.fragment->writesColor && !writesDepth) {
         return false;
     }
-    const std::array<SceGxmTexture, MaxUnits> textures = find_textures();
     s_state.viewSpace = wide;
-    build_vertex_state(s_state);
+    s_state.vertex = &find_vertex_setup(*s_state.fragment, wide);
+    update_fragment_values(s_state);
+    update_vertex_values(s_state);
+    const std::array<SceGxmTexture, MaxUnits> textures = find_textures();
+    const uint32_t units = s_state.fragment->unitCount;
 
-    VertexShader& vertex = find_vertex_shader(s_state.vertex);
-    Shader& fragment = find_fragment_shader(s_state.fragment);
+    VertexShader& vertex = find_vertex_shader(s_state);
+    FragmentShader& fragment = find_fragment_shader(s_state);
     // What is missing in the picture is there soon. Not so in a texture that the game draws only once.
     const bool wait = aurora::gfx::is_offscreen();
     update_vertex_shader(vertex, wait);
@@ -433,25 +463,29 @@ bool set_up(bool wide) {
     const auto whole = [](float value) { return int(value < 0 ? std::floor(value) : std::ceil(value)); };
     const bool backs = g_gxState.cullMode == GX_CULL_FRONT;
     const int factor = whole(backs ? g_gxState.backScale : g_gxState.frontScale);
-    const int units = whole(backs ? g_gxState.backOffset : g_gxState.frontOffset);
+    const int offset = whole(backs ? g_gxState.backOffset : g_gxState.frontOffset);
     if (s_batch.drawable) {
         const Working working(Work::Calls);
         if constexpr (!DryRun) {
-            bind_vertex_program(vertex.patched);
-            bind_fragment_program(program);
+            if (bind_vertex_program(vertex.patched)) {
+                s_uniforms.vertex = nullptr;
+            }
+            if (bind_fragment_program(program)) {
+                s_uniforms.fragment = nullptr;
+            }
         }
         bind_depth(depth, writesDepth);
         bind_cull(cull);
-        bind_depth_bias(factor, units);
+        bind_depth_bias(factor, offset);
         const bool known = s_boundTextureScene == scene_number();
-        for (uint32_t i = 0; i < s_state.unitCount; i++) {
+        for (uint32_t i = 0; i < units; i++) {
             if (!known || std::memcmp(&s_boundTextures[i], &textures[i], sizeof textures[i]) != 0) {
                 check(sceGxmSetFragmentTexture(context(), i, &textures[i]), "sceGxmSetFragmentTexture");
                 s_boundTextures[i] = textures[i];
             }
         }
         if (!known) {
-            for (uint32_t i = s_state.unitCount; i < MaxUnits; i++) {
+            for (uint32_t i = units; i < MaxUnits; i++) {
                 s_boundTextures[i] = {};
             }
             s_boundTextureScene = scene_number();
@@ -459,7 +493,7 @@ bool set_up(bool wide) {
     }
     if (capturing()) {
         capture_state();
-        for (uint32_t i = 0; i < s_state.unitCount; i++) {
+        for (uint32_t i = 0; i < units; i++) {
             capture_texture(i, textures[i]);
         }
         for (uint32_t i = 0; i < vertex.layout.count; i++) {
@@ -467,10 +501,9 @@ bool set_up(bool wide) {
             capture_attribute(AttributeNames[field.name], field.offset, field.components, field.format);
         }
         s_batch.captured = {&vertex.glsl, &fragment.glsl, uint32_t(cull), uint32_t(depth), writesDepth, blend.mask, uint32_t(blend.function),
-                            uint32_t(blend.source), uint32_t(blend.target), factor, units, nullptr, 0, vertex.layout.stride, nullptr, 0};
+                            uint32_t(blend.source), uint32_t(blend.target), factor, offset, nullptr, 0, vertex.layout.stride, nullptr, 0};
     }
-    set_uniforms(vertex, false);
-    set_uniforms(fragment, true);
+    set_uniforms(vertex, fragment);
     s_counts.states++;
     return true;
 }
@@ -480,16 +513,20 @@ bool update_uniforms() {
     if (!s_batch.visible || !s_batch.drawable || capturing()) {
         return false;
     }
-    const VertexKey vertex = s_state.vertex;
-    const uint8_t wideRegs = s_state.fragment.wideRegs, projective = s_state.fragment.projective;
-    update_fragment_state(s_state);
-    build_vertex_state(s_state);
-    if (std::memcmp(&vertex, &s_state.vertex, sizeof vertex) != 0 || wideRegs != s_state.fragment.wideRegs ||
-        projective != s_state.fragment.projective) {
+    const auto variation = [] {
+        return std::array{s_state.wideRegs, s_state.projective, s_state.lightGroups};
+    };
+    const auto before = variation();
+    if ((g_valueChanges & FragmentValues) != 0) {
+        update_fragment_values(s_state);
+    }
+    if ((g_valueChanges & VertexValues) != 0) {
+        update_vertex_values(s_state);
+    }
+    if (variation() != before) {
         return false;
     }
-    set_uniforms(*s_batch.vertexShader, false);
-    set_uniforms(*s_batch.fragmentShader, true);
+    set_uniforms(*s_batch.vertexShader, *s_batch.fragmentShader);
     s_counts.updates++;
     return true;
 }

@@ -8,6 +8,7 @@
 #include "dolphin/vi/vi_internal.hpp"
 #include "gfx/recording.hpp"
 #include "gx/gx.hpp"
+#include "registers.hpp"
 
 namespace aurora::gx {
 
@@ -68,6 +69,7 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept {
     if (!(g_gxState.renderViewport == viewport)) {
         g_gxState.renderViewport = viewport;
         g_gxState.dirty |= DirtyUniform;  // the fog depends on the range of the depth
+        vita::gx::g_valueChanges |= vita::gx::VertexValues;
     }
     gfx::set_viewport(viewport);
 }

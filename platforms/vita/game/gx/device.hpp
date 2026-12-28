@@ -124,8 +124,9 @@ SceGxmTexture target_picture() noexcept;
 void keep_depth_only_if_asked() noexcept;
 
 /** The caches that keep the state of the context from being set twice. */
-void bind_vertex_program(const SceGxmVertexProgram* program) noexcept;
-void bind_fragment_program(const SceGxmFragmentProgram* program) noexcept;
+/** They return whether it is another one than before. If not, its uniforms are still there, too. */
+bool bind_vertex_program(const SceGxmVertexProgram* program) noexcept;
+bool bind_fragment_program(const SceGxmFragmentProgram* program) noexcept;
 void bind_depth(SceGxmDepthFunc function, bool writes) noexcept;
 void bind_cull(SceGxmCullMode mode) noexcept;
 void bind_depth_bias(int factor, int units) noexcept;

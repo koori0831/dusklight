@@ -88,8 +88,12 @@ GameCube needed. Copies of the picture that only a late draw reads wait until th
 ground, behind it. Draws that leave the alpha of the picture alone write the known value again: the GPU leaves out what
 lies behind other things only if a draw replaces all four channels.
 
-Most of what the game sends to the GPU changes nothing. `game/gx/command_reader.cpp` passes over it. Searches for an
-actor go through a compact list instead of the actors themselves (`game/system/process_list.cpp`).
+Most of what the game sends to the GPU changes nothing. `game/gx/command_reader.cpp` passes over it. A display list
+of a material that the game does not write again goes to the drawing thread once and then only as a number
+(`game/gx/known_list.cpp`), and what the drawing thread works out from the registers for a material is there for the
+next time (`game/gx/draw_setups.cpp`). Panes of the display over the game that stand still are not laid out again
+(`game/gx/steady_commands.cpp`). Searches for an actor go through a compact list instead of the actors themselves
+(`game/system/process_list.cpp`).
 Of grass and flowers the game sends only the place and the color of each one: the drawing thread makes their
 triangles (`game/gx/leaves.cpp`).
 
@@ -103,7 +107,8 @@ with the name `every_picture` in `ux0:data/dusklight_vita` turns that off.
 
 `ux0:data/dusklight_vita/dusklight.log` tells what happened. Every 300 frames it adds the time of a frame on
 both cores and the GPU, what the drawing and each kind of scene took, the parts of the game that took the most, and how
-many draws, meshes and shaders there were. A file with the name `verbose` next to it adds the reports of the game itself.
+many draws, meshes and shaders there were. The drawing time is there twice: by the kind of work, and by the part of the
+picture that it was for. A file with the name `verbose` next to it adds the reports of the game itself.
 
 A file `tour.txt` makes the game visit places by itself, to compare two builds at the same spots.
 `game/system/tour.cpp` describes the format. It can also make a fast console, or an emulator, slower.

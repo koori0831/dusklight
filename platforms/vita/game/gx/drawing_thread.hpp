@@ -3,6 +3,7 @@
  * The thread that reads the command stream of the game. All of SceGxm is called from there. What it
  * reads from the memory of the game has to stay as it is until GXDrawDone, as on the GameCube.
  */
+#include <dolphin/gx.h>
 #include <dolphin/gx/GXAurora.h>
 
 #include <cstdint>
@@ -18,6 +19,10 @@ constexpr uint16_t LateCopyCommand = 0x7F04; // the next copy may wait, see vita
 constexpr uint16_t BackdropCommand = 0x7F05; // u8: whether draws go behind everything else
 constexpr uint16_t LeavesCommand = 0x7F06;   // u32: LeafTemplate, u32: Vec*, u32: GXColor* or 0, u32: count, and each Leaf, see leaves.hpp
 
+constexpr uint16_t StoreListCommand = 0x7F07; // u32: number, u32: size, and the commands of a list to keep and to run, see stored_list.hpp
+constexpr uint16_t RunListCommand = 0x7F08;   // u32: number
+constexpr uint16_t PartCommand = 0x7F09;      // u32: address of a name or 0, see start_part
+
 void start_drawing_thread();
 
 /** Runs a function there once everything before it in the stream is done. Does not wait. */
@@ -25,7 +30,12 @@ void run_on_drawing_thread(void (*function)()) noexcept;
 
 void wait_for_drawing_thread() noexcept;
 
-/** Microseconds since the last call that the drawing thread waited for the game. */
+/** The commands from here on belong to a part of the picture whose time the log gives. Null: not to any. */
+void start_part(const char* name) noexcept;
+
+/** Microseconds that the drawing thread has waited for the game. Only for that thread. */
+uint32_t all_waiting_time() noexcept;
+/** The same since the last call. */
 uint32_t take_drawing_idle_time() noexcept;
 /** Microseconds since the last call that the game waited for the drawing thread. */
 uint32_t take_drawing_wait_time() noexcept;

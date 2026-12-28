@@ -153,7 +153,7 @@ static void J3DLoadArrayBasePtr(GXAttr attr, void* data) {
 
 void J3DShape::callVcdVatCmd() const {
 #if TARGET_VITA
-    GXCallDisplayList(mVcdVatCmd, mVcdVatSize);
+    mKnownVcdVat.call(mVcdVatCmd, mVcdVatSize);
 #else
     GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
 #endif
@@ -323,6 +323,7 @@ void J3DShape::makeVcdVatCmd() {
     GDPadCurr32();
 #if TARGET_VITA
     mVcdVatSize = u32(gdl_obj.ptr - gdl_obj.start);
+    mKnownVcdVat.changed();
 #endif
     GDFlushCurrToMem();
     GDSetCurrent(NULL);

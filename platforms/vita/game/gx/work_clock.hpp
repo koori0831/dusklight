@@ -2,6 +2,7 @@
 /** What the drawing thread spends its time on. The time of a part does not include that of the parts within it. */
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace vita::gx {
 
@@ -48,5 +49,15 @@ void start_measuring(uint32_t frame) noexcept;
 
 /** Microseconds for each part and measured frame since the last call. */
 std::array<float, Works> take_work_times() noexcept;
+
+/** The time from here on belongs to this part of the picture, but for waits. Null: the measured frame ends. */
+void measure_part(const char* name) noexcept;
+
+struct PartTime {
+    const char* name;
+    float time;  // microseconds for each measured frame
+};
+/** Those since the last call, the longest first. Valid until the next call. */
+std::span<const PartTime> take_part_times() noexcept;
 
 }  // namespace vita::gx

@@ -59,6 +59,9 @@ void J3DDisplayListObj::setSingleDisplayList(void* pDLData, u32 size) {
     mpDisplayList[0] = pDLData;
     mpDisplayList[1] = mpDisplayList[0];
     mSize = size;
+#if TARGET_VITA
+    mKnown.changed();
+#endif
 }
 
 void J3DDisplayListObj::swapBuffer() {
@@ -68,7 +71,11 @@ void J3DDisplayListObj::swapBuffer() {
 }
 
 void J3DDisplayListObj::callDL() const {
+#if TARGET_VITA
+    mKnown.call(mpDisplayList[0], mSize);
+#else
     GXCallDisplayList(mpDisplayList[0], mSize);
+#endif
 }
 
 DUSK_GAME_DATA GDLObj J3DDisplayListObj::sGDLObj;
@@ -76,6 +83,9 @@ DUSK_GAME_DATA GDLObj J3DDisplayListObj::sGDLObj;
 DUSK_GAME_DATA s32 J3DDisplayListObj::sInterruptFlag;
 
 void J3DDisplayListObj::beginDL() {
+#if TARGET_VITA
+    mKnown.changed();
+#endif
     swapBuffer();
     sInterruptFlag = OSDisableInterrupts();
     GDInitGDLObj(&sGDLObj, (u8*)mpDisplayList[0], mMaxSize);
