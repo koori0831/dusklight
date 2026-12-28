@@ -479,7 +479,10 @@ half3 wrap3(half3 v) { return frac(v * 0.99609375) * 1.0039216; }
 
 ShaderText fragmentText(const std::vector<Interpolator>& inputs, const std::vector<Declaration>& uniforms,
                         int samplerCount, const std::string& body, const std::string& returned, bool pixelDepth) {
-    const std::string helpers = body.find("wrap") != std::string::npos ? WrapFunctions : "";
+    const auto mentions = [&](const std::string& what) {
+        return body.find(what) != std::string::npos || returned.find(what) != std::string::npos;
+    };
+    const std::string helpers = mentions("wrap") ? WrapFunctions : "";
     ShaderText text;
     std::string fields, varyings, copies;
     for (const Interpolator& i : inputs) {
@@ -493,7 +496,7 @@ ShaderText fragmentText(const std::vector<Interpolator>& inputs, const std::vect
         globals += "uniform " + declare(u) + ";\n";
     }
     for (int s = 0; s < samplerCount; s++) {
-        if (body.find("tex2D(s" + std::to_string(s) + ",") == std::string::npos) {
+        if (!mentions("tex2D(s" + std::to_string(s) + ",")) {
             continue;
         }
         arguments += ",\n    uniform sampler2D s" + std::to_string(s) + " : TEXUNIT" + std::to_string(s);
