@@ -8,7 +8,7 @@
 namespace vita::gx {
 
 /** For the current registers. Valid until the next frame starts. */
-const FragmentSetup& find_fragment_setup(bool keepsAlpha) noexcept;
+const FragmentSetup& find_fragment_setup(bool keepsAlpha, bool testsAlpha) noexcept;
 const VertexSetup& find_vertex_setup(const FragmentSetup& fragment, bool viewSpace) noexcept;
 
 /** Starts over when there are too many. At the start of a frame. */

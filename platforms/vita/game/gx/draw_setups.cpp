@@ -78,11 +78,12 @@ uint32_t without_references(uint32_t alphaCompare) {
 
 }  // namespace
 
-const FragmentSetup& find_fragment_setup(bool keepsAlpha) noexcept {
+const FragmentSetup& find_fragment_setup(bool keepsAlpha, bool testsAlpha) noexcept {
     const uint32_t* const registers = g_gxState.bpRegCache.data();
     const uint32_t stages = std::clamp<uint32_t>(g_gxState.numTevStages, 1, MaxStages);
     FragmentMemory::Key key;
-    key.add(g_gxState.numTevStages | uint32_t(g_gxState.numIndStages) << 8 | uint32_t(g_gxState.fog.type) << 16 | uint32_t(keepsAlpha) << 24);
+    key.add(g_gxState.numTevStages | uint32_t(g_gxState.numIndStages) << 8 | uint32_t(g_gxState.fog.type) << 16 | uint32_t(keepsAlpha) << 24 |
+            uint32_t(testsAlpha) << 25);
     key.add(registers[0x41]);
     key.add(registers[0x42] & 0xFF000700);  // the constant alpha itself is a uniform
     key.add(registers[0x43]);
@@ -105,7 +106,7 @@ const FragmentSetup& find_fragment_setup(bool keepsAlpha) noexcept {
         const uint32_t order = registers[0x28 + i / 2] >> i % 2 * 12 & 0xFFF, constants = registers[0xF6 + i / 2] >> (4 + i % 2 * 10) & 0x3FF;
         key.add(order | constants << 16);
     }
-    return s_fragments.find(key, [&] { return build_fragment_setup(keepsAlpha); });
+    return s_fragments.find(key, [&] { return build_fragment_setup(keepsAlpha, testsAlpha); });
 }
 
 const VertexSetup& find_vertex_setup(const FragmentSetup& fragment, bool viewSpace) noexcept {

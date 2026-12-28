@@ -423,7 +423,7 @@ bool set_up(bool wide) {
         return false;
     }
     update_alpha(s_state);
-    s_state.fragment = &find_fragment_setup(s_state.keepsAlpha);
+    s_state.fragment = &find_fragment_setup(s_state.keepsAlpha, needs_alpha_test());
     if (!s_state.fragment->writesColor && !writesDepth) {
         return false;
     }

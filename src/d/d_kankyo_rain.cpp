@@ -4665,8 +4665,96 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
     }
 }
 
+#if TARGET_VITA
+/*
+ * This mist is dozens of large layers, all of one small and soft texture. Together they cover the picture up to six
+ * times, which took the GPU half of its time in the Forest Temple. So where they only add light, a smaller picture gets
+ * them, before the big one starts, and in their place that one is added once.
+ */
+namespace {
+constexpr u16 l_mistWidth = 320, l_mistHeight = 180;
+constexpr int l_fewMistLayers = 8;
+bool l_hasSmallMist = false;
+u8 l_smallMist;  // only its address counts, as the name of the picture
+}  // namespace
+
+static bool mist_adds_light() {
+    const int mode = g_env_light.mMoyaMode;
+    return mode == 3 || mode == 4 || mode == 6 || mode == 10 || mode == 11;
+}
+
+static void draw_small_mist() {
+    j3dSys.reinitGX();
+    TGXTexObj texture;
+    GXInitTexObj(&texture, &l_smallMist, l_mistWidth, l_mistHeight, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GXInitTexObjLOD(&texture, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+    GXLoadTexObj(&texture, GX_TEXMAP0);
+    GXSetNumChans(0);
+    GXSetNumTexGens(1);
+    GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+    GXSetNumIndStages(0);
+    GXSetNumTevStages(1);
+    GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+    GXSetTevColorOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO);
+    GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    GXSetFog(GX_FOG_NONE, 0.0f, 0.0f, 0.0f, 0.0f, GXColor{0, 0, 0, 0});
+    GXSetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_ONE, GX_LO_COPY);
+    GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+    GXSetZMode(GX_DISABLE, GX_ALWAYS, GX_DISABLE);
+    GXSetCullMode(GX_CULL_NONE);
+
+    Mtx44 ortho;
+    C_MTXOrtho(ortho, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 10.0f);
+    GXSetProjection(ortho, GX_ORTHOGRAPHIC);
+    GXLoadPosMtxImm(cMtx_getIdentity(), GX_PNMTX0);
+    GXSetCurrentMtx(GX_PNMTX0);
+    GXClearVtxDesc();
+    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+    GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S8, 0);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S8, 0);
+    GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+    GXPosition3s8(0, 0, -5);
+    GXTexCoord2s8(0, 0);
+    GXPosition3s8(1, 0, -5);
+    GXTexCoord2s8(1, 0);
+    GXPosition3s8(1, 1, -5);
+    GXTexCoord2s8(1, 1);
+    GXPosition3s8(0, 1, -5);
+    GXTexCoord2s8(0, 1);
+    GXEnd();
+
+    GXSetProjection(dComIfGd_getView()->projMtx, GX_PERSPECTIVE);
+    J3DShape::resetVcdVatCache();
+}
+
+void dKyr_draw_mist_early() {
+    l_hasSmallMist = false;
+    dKankyo_cloud_Packet* const packet = g_env_light.mpCloudPacket;
+    if (packet == NULL || packet->mCount < l_fewMistLayers || !mist_adds_light()) {
+        return;
+    }
+    GXCreateFrameBuffer(l_mistWidth, l_mistHeight);
+    drawCloudShadow(j3dSys.getViewMtx(), &packet->mpResTex);
+    GXSetTexCopySrc(0, 0, l_mistWidth, l_mistHeight);
+    GXSetTexCopyDst(l_mistWidth, l_mistHeight, GX_TF_RGBA8, GX_FALSE);
+    GXCopyTex(&l_smallMist, GX_FALSE);
+    GXRestoreFrameBuffer();
+    l_hasSmallMist = true;
+}
+#endif
+
 void drawCloudShadow(Mtx drawMtx, u8** tex) {
     ZoneScoped;
+#if TARGET_VITA
+    if (l_hasSmallMist) {
+        l_hasSmallMist = false;
+        draw_small_mist();
+        return;
+    }
+#endif
     dScnKy_env_light_c* envlight = dKy_getEnvlight();
     dKankyo_cloud_Packet* cloud_packet = g_env_light.mpCloudPacket;
     camera_class* camera = (camera_class*)dComIfGp_getCamera(0);

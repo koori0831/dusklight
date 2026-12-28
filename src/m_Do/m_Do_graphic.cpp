@@ -63,6 +63,7 @@
 
 #if TARGET_VITA
 #include <vita/effects.hpp>
+#include "d/d_kankyo_rain.h"
 #endif
 
 class mDoGph_HIO_c : public JORReflexible {
@@ -2343,6 +2344,9 @@ int mDoGph_Painter() {
 
 #ifndef TARGET_PC
             j3dSys.setViewMtx(camera_p->view.viewMtx);
+#endif
+#if TARGET_VITA
+            GX_DEBUG_GROUP(dKyr_draw_mist_early);
 #endif
             dKy_setLight();
 #if TARGET_PC

@@ -80,8 +80,14 @@ struct DrawState {
 };
 
 /** From the current registers, without looking for a setup that is there already. */
-FragmentSetup build_fragment_setup(bool keepsAlpha) noexcept;
+FragmentSetup build_fragment_setup(bool keepsAlpha, bool testsAlpha) noexcept;
 VertexSetup build_vertex_setup(const FragmentSetup& fragment, bool viewSpace) noexcept;
+
+/**
+ * Whether the alpha test counts. Not if it only keeps out pixels that would change nothing, because they are blended with
+ * an alpha of zero. Most effects have such a test, and the GPU has to draw the layers of a pixel one by one with it.
+ */
+bool needs_alpha_test() noexcept;
 
 /** Finds `keepsAlpha` and `alpha`. */
 void update_alpha(DrawState& state) noexcept;

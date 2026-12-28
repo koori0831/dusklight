@@ -346,15 +346,33 @@ void update_alpha(DrawState& state) noexcept {
     state.keepsAlpha = keeps_known_alpha(state.alpha);
 }
 
-FragmentSetup build_fragment_setup(bool keepsAlpha) noexcept {
+bool needs_alpha_test() noexcept {
+    const AlphaCompare& test = g_gxState.alphaCompare;
+    if (!test) {
+        return false;
+    }
+    const bool writesDepth = g_gxState.depthCompare && g_gxState.depthUpdate;
+    const bool writesAlpha = efb_has_alpha(g_gxState.pixelFmt) && g_gxState.alphaUpdate;
+    if (writesDepth || writesAlpha || g_gxState.blendMode != GX_BM_BLEND || g_gxState.blendFacSrc != GX_BL_SRCALPHA ||
+        (g_gxState.blendFacDst != GX_BL_ONE && g_gxState.blendFacDst != GX_BL_INVSRCALPHA)) {
+        return true;
+    }
+    const auto lets_all_but_zero_through = [](GXCompare compare, uint32_t reference) {
+        return compare == GX_ALWAYS || ((compare == GX_GREATER || compare == GX_NEQUAL) && reference == 0) ||
+               (compare == GX_GEQUAL && reference <= 1);
+    };
+    const bool first = lets_all_but_zero_through(test.comp0, test.ref0), second = lets_all_but_zero_through(test.comp1, test.ref1);
+    return !(test.op == GX_AOP_AND ? first && second : test.op == GX_AOP_OR && (first || second));
+}
+
+FragmentSetup build_fragment_setup(bool keepsAlpha, bool testsAlpha) noexcept {
     FragmentSetup setup{};
     FragmentKey& k = setup.key;
 
     const bool hasAlpha = efb_has_alpha(g_gxState.pixelFmt) && g_gxState.alphaUpdate;
     setup.writesColor = g_gxState.colorUpdate || hasAlpha;
     const AlphaCompare& test = g_gxState.alphaCompare;
-    const bool tests = bool(test);
-    setup.usesColors = setup.writesColor || tests;
+    setup.usesColors = setup.writesColor || testsAlpha;
     k.alphaCompare = {GX_ALWAYS, GX_ALWAYS};
     if (!setup.usesColors) {
         // Only the depth counts.
@@ -373,7 +391,7 @@ FragmentSetup build_fragment_setup(bool keepsAlpha) noexcept {
     for (uint32_t i = 0; i < k.stages; i++) {
         build_stage(setup, i, chained);
     }
-    if (tests) {
+    if (testsAlpha) {
         k.alphaOp = uint8_t(test.op);
         k.alphaCompare = {uint8_t(test.comp0), uint8_t(test.comp1)};
         k.alphaClass = {reference_class(test.comp0, test.ref0), reference_class(test.comp1, test.ref1)};
