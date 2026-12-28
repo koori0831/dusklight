@@ -2284,6 +2284,20 @@ dMeter_drawHIO_c::dMeter_drawHIO_c() {
     mLanternIconMeterPosX = 0.0f;
     mLanternIconMeterPosY = 0.0f;
     mLanternIconMeterSize = 1.0f;
+
+#if TARGET_VITA
+    // All buttons have the same size, also in a talk, and the words stay next to them. See vita::fit_layout()
+    mButtonATalkScale[0] = mButtonATalkAScale = mButtonAScale;
+    mButtonBTalkScale[0] = mButtonBScale;
+    mButtonBPosX = mButtonBPosY = 0.0f;
+    mButtonBFontPosX = mButtonBFontPosY = 0.0f;
+    mButtonATalkPosX[1] = mButtonATalkPosX[0];
+    mButtonATalkPosY[1] = mButtonATalkPosY[0];
+    mButtonATalkAPosX[1] = mButtonATalkAPosX[0];
+    mButtonATalkAPosY[1] = mButtonATalkAPosY[0];
+    mButtonBTalkPosX[1] = mButtonBTalkPosX[0];
+    mButtonBTalkPosY[1] = mButtonBTalkPosY[0];
+#endif
 }
 
 #if WIDESCREEN_SUPPORT
@@ -3906,6 +3920,13 @@ dMeter_fmapHIO_c::dMeter_fmapHIO_c() {
     mButtonBTextPosX = -7.0f;
     mButtonBTextPosY = 5.0f;
     mButtonBTextScale = 0.95f;
+
+#if TARGET_VITA
+    // vita::fit_layout() has given the buttons their size and has put the words next to them
+    mButtonZPosX = mButtonZPosY = mButtonAPosX = mButtonAPosY = mButtonBPosX = mButtonBPosY = 0.0f;
+    mButtonZScale = mButtonAScale = mButtonBScale = 1.0f;
+    mButtonZTextPosX = mButtonZTextPosY = mButtonATextPosX = mButtonATextPosY = mButtonBTextPosX = mButtonBTextPosY = 0.0f;
+#endif
 
     mMapBlink[WORLD_VIEW].mSelectedRegion.mBlack.set(29, 24, 0, 0);
     mMapBlink[WORLD_VIEW].mSelectedRegion.mWhite.set(255, 255, 255, 255);

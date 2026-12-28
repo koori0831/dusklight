@@ -503,8 +503,13 @@ void dMeter2Draw_c::presentButtonA(f32 i_posX, f32 i_posY, f32 i_textPosX, f32 i
     mpButtonA->scale(s_button_a_scale * i_scale, s_button_a_scale * i_scale);
     mpButtonA->paneTrans(i_posX, i_posY);
     mpTextA->scale(s_button_a_text_scale * i_scale, s_button_a_text_scale * i_scale);
+#if TARGET_VITA
+    // vita::fit_layout() has put the words next to their button
+    mpTextA->paneTrans(g_drawHIO.mButtonATextPosX + i_textPosX, g_drawHIO.mButtonATextPosY + i_textPosY);
+#else
     mpTextA->paneTrans(g_drawHIO.mButtonATextPosX + i_textPosX,
                        g_drawHIO.mButtonATextPosY + i_textPosY + (dusk::version::isLessThanWiiJpn() ? 6.0f : 0.0f));
+#endif
 }
 
 void dMeter2Draw_c::presentButtonB(f32 i_posX, f32 i_posY, f32 i_textPosX, f32 i_textPosY, f32 i_scale) {

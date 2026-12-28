@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <span>
 #include <string_view>
@@ -38,21 +39,24 @@ struct Art {
 
 // SELECT and START are much wider than Z and S. These are the texels of the button and of the word on it.
 constexpr uint16_t LongWidth = 72, LongHeight = 32, WordWidth = 56, WordHeight = 16;
+// The four symbols are squares, and so are their buttons, which were of three sizes and shapes on the GameCube.
+constexpr uint16_t ButtonTexels = 32, SymbolTexels = 24;
 
 constexpr Art Arts[] = {
     // The display while the game is played, and menus
-    {"tt_zelda_button_a_text.bti", Symbol::Circle, Look::Bright},
-    {"tt_zelda_button_a_8ia.bti", Symbol::Circle, Look::Bright},
-    {"tt_zelda_button_b_text.bti", Symbol::Cross, Look::Bright},
+    {"tt_zelda_button_ab_maru.bti", Symbol::None, Look::Button, 204, ButtonTexels, ButtonTexels},
+    {"tt_zelda_button_a_text.bti", Symbol::Circle, Look::Bright, 255, SymbolTexels, SymbolTexels},
+    {"tt_zelda_button_a_8ia.bti", Symbol::Circle, Look::Bright, 255, SymbolTexels, SymbolTexels},
+    {"tt_zelda_button_b_text.bti", Symbol::Cross, Look::Bright, 255, SymbolTexels, SymbolTexels},
     {"tt_ia4_bbtn.bti", Symbol::Cross, Look::Inverted},
-    {"tt_zelda_button_x_text.bti", Symbol::Triangle, Look::Bright},
-    {"tt_zelda_button_x_base.bti", Symbol::Triangle, Look::Button, 204},
-    {"tt_zelda_button_x.bti", Symbol::Triangle, Look::Dark, 204},
-    {"tt_zelda_button_y_text.bti", Symbol::Square, Look::Bright},
-    {"tt_zelda_button_y_base.bti", Symbol::Square, Look::Button, 204},
-    {"tt_zelda_button_y.bti", Symbol::Square, Look::Dark, 204},
+    {"tt_zelda_button_x_text.bti", Symbol::Triangle, Look::Bright, 255, SymbolTexels, SymbolTexels},
+    {"tt_zelda_button_x_base.bti", Symbol::Triangle, Look::Button, 204, ButtonTexels, ButtonTexels},
+    {"tt_zelda_button_x.bti", Symbol::Triangle, Look::Dark, 204, ButtonTexels, ButtonTexels},
+    {"tt_zelda_button_y_text.bti", Symbol::Square, Look::Bright, 255, SymbolTexels, SymbolTexels},
+    {"tt_zelda_button_y_base.bti", Symbol::Square, Look::Button, 204, ButtonTexels, ButtonTexels},
+    {"tt_zelda_button_y.bti", Symbol::Square, Look::Dark, 204, ButtonTexels, ButtonTexels},
     {"im_zelda_button_z_text.bti", Symbol::Select, Look::Bright, 255, WordWidth, WordHeight},
-    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Button, 255, LongWidth, LongHeight},
+    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Button, 204, LongWidth, LongHeight},
     {"tt_start_00.bti", Symbol::Start, Look::Bright, 255, WordWidth, WordHeight},
     {"im_z_button_02.bti", Symbol::None, Look::Empty},
     {"tt_ia4_3d_btn.bti", Symbol::LeftStick, Look::Stick},
@@ -178,7 +182,7 @@ Shade shade(const Art& art, Point p, float width, float height) {
     if (art.symbol == Symbol::Select || art.symbol == Symbol::Start) {
         const float outside = to_round_box(p, LongWidth / 2 - 0.5f, 11, 10);
         const float word = cover(to_word(art.symbol == Symbol::Select ? "SELECT" : "START", p, 6.3f, 1.8f));
-        return art.look == Look::Bright ? Shade{1, word} : Shade{cover(outside + 1.8f) * (art.look == Look::Dark ? 1 - word : 1), cover(outside)};
+        return art.look == Look::Bright ? Shade{1, word} : Shade{cover(outside + 1.8f) * float(art.white) / 255 * (art.look == Look::Dark ? 1 - word : 1), cover(outside)};
     }
     if (art.look == Look::Bright) {
         return {1, cover(to_symbol(art.symbol, p, radius - 0.5f, std::max(radius * 0.27f, 2.0f)))};
@@ -258,22 +262,17 @@ public:
         set(0x40, byMiddle ? middle.y : middle.y - height / 2);
     }
 
-    /** For a box with words that ends at its right edge, eight units from the middle of the parent: around that middle. */
-    void center_words() {
-        uint8_t& binding = m_data[0x48 + 0x0E];
-        if (binding == BindRight) {
-            binding = BindCenter;
-            set(0x3C, get(0x3C) - 8 + width() / 2);
-        }
-    }
-
+    Point place() const { return {get(0x3C), get(0x40)}; }
     void move(Point place) {
         set(0x3C, place.x);
         set(0x40, place.y);
     }
 
+    /** For a box with words, whose place is that of its upper right corner. The words are at that side, or at the left one. */
+    void bind_words(bool left) { m_data[0x48 + 0x0E] = left ? BindLeft : BindRight; }
+
 private:
-    static constexpr uint8_t BindCenter = 0, BindRight = 1;
+    static constexpr uint8_t BindRight = 1, BindLeft = 2;
 
     float get(uint32_t offset) const { return std::bit_cast<float>(number(m_data + offset, 4)); }
     void set(uint32_t offset, float value) {
@@ -287,17 +286,64 @@ private:
     const uint8_t* m_parent;
 };
 
-/** What lies on a button as a pane of its own, and fits the shape that the button had. The sizes are parts of that of the button. */
+/** The blocks with the names of textures and with the materials. A picture has the number of its material, which chooses from tables. */
+class Materials {
+public:
+    uint8_t *textures = nullptr, *materials = nullptr;
+
+    std::string_view texture(const Pane& pane) const {
+        const uint8_t* const which = entry(pane, 0x38, 0x38, 2);
+        if (which == nullptr || textures == nullptr) {
+            return {};
+        }
+        const uint8_t* const names = textures + number(textures + 0x0C, 4);
+        const uint8_t* const name = names + number(names + 2 + 2 * number(which, 2), 2) + 1;
+        return {reinterpret_cast<const char*>(name + 1), name[0]};
+    }
+
+    void use_texture_of(const Pane& pane, const Pane& other) const {
+        const uint8_t* const from = index(other, 0x38);
+        uint8_t* const to = index(pane, 0x38);
+        if (from != nullptr && to != nullptr) {
+            std::memcpy(to, from, 2);
+        }
+    }
+
+    /** What black and white in the texture become, or null. Each has red, green, blue and alpha as 16 bit numbers. */
+    uint8_t* black(const Pane& pane) const { return entry(pane, 0x92, 0x44, 8); }
+    uint8_t* white(const Pane& pane) const { return entry(pane, 0x94, 0x44, 8); }
+
+    /** The four corners of a picture, with four bytes each: the upper two, then the lower two. */
+    static uint8_t* corners(const Pane& pane) { return picture(pane) + 0x20; }
+
+private:
+    static bool is_picture(const Pane& pane) { return number(pane.data(), 4) == kind("pan2") && number(pane.data() - 8, 4) == kind("PIC2"); }
+    static uint8_t* picture(const Pane& pane) { return const_cast<uint8_t*>(pane.data()) + number(pane.data() + 4, 4); }
+
+    /** Where the material of a picture has the number of what it uses from one of the tables. */
+    uint8_t* index(const Pane& pane, uint32_t place) const {
+        if (materials == nullptr || !is_picture(pane)) {
+            return nullptr;
+        }
+        const uint32_t material = number(picture(pane) + 4, 2);
+        if (material == 0xFFFF) {
+            return nullptr;
+        }
+        const uint32_t which = number(materials + number(materials + 0x10, 4) + 2 * material, 2);
+        return materials + number(materials + 0x0C, 4) + 0xE8 * which + place;
+    }
+
+    uint8_t* entry(const Pane& pane, uint32_t place, uint32_t table, uint32_t size) const {
+        const uint8_t* const which = index(pane, place);
+        return which == nullptr || number(which, 2) == 0xFFFF ? nullptr : materials + number(materials + table, 4) + size * number(which, 2);
+    }
+};
+
+/** What lies on SELECT and START as a pane of its own, and fits the shape that the button had. The sizes are parts of that of the button. */
 struct Overlay {
     uint64_t pane, button;
     float up, width, height;
     float scale = 1;  // of the button itself
-};
-constexpr Overlay round_light(const char* pane, const char* button) {
-    return {tag(pane), tag(button), 0.04f, 0.85f, 0.85f};
-}
-constexpr Overlay Overlays[] = {
-    round_light("x_btn_l", "x_btn"), round_light("x_btn_l", "xbtn"), round_light("y_btn_l", "y_btn"), round_light("y_btn_l", "ybtn"),
 };
 
 // SELECT and START lie flat and are wider than Z and S, whose panes are squares. This is a texel, as a part of the square.
@@ -308,10 +354,11 @@ constexpr Overlay long_light(const char* pane, const char* button, float scale =
 constexpr Overlay long_word(const char* pane, const char* button, float scale = 1) {
     return {tag(pane), tag(button), 0, WordWidth * LongTexel, WordHeight * LongTexel, scale};
 }
+constexpr float StartScale = 39 / 34.0f;  // as large as SELECT, whose square is larger
 constexpr Overlay LongOverlays[] = {
     long_light("z_btnl", "zbtn"), long_light("z_btn_l", "z_btn"), long_light("g_zbtn_l", "g_zbtn"),
     long_word("z_btn_t", "zbtn"), long_word("b_text_z", "zbtn"),  long_word("g_zbtn_t", "g_zbtn"),
-    long_light("a_btn_l2", "a_btn2", 1.3f), long_word("a_btn_t1", "a_btn2", 1.3f),
+    long_light("a_btn_l2", "a_btn2", StartScale), long_word("a_btn_t1", "a_btn2", StartScale),
 };
 
 uint32_t level(float value, uint32_t most) {
@@ -370,43 +417,225 @@ void draw(const Art& art, uint8_t* texels, uint32_t format, uint32_t width, uint
 }
 
 /**
- * Where the buttons are on the display while the game is played: as on the console, around a middle that is left
- * of A. What A does is written below it, since Y is on its other side now. The words of the others are left of
- * their buttons, and so are the pictures of X and Y. SELECT is below Midna, who would hide a part of it.
- * Where words or a picture are next to SELECT in other layouts, there is more room for it.
+ * Where the buttons are on the display while the game is played, and in menus with only two of them: as on the
+ * console, each as far from the middle as it is wide. The pictures of X and Y are left of their buttons. All of
+ * this is a bit further left than on the GameCube, for the words of A, which have B below them now. SELECT is
+ * below Midna, who would hide a part of it.
  */
 struct Place {
     uint64_t pane;
     Point place;
     uint64_t parent = tag("cont_n");
 };
-constexpr Place Places[] = {
-    {tag("uzu_n"), {-65, -35}},   {tag("bbtn_n"), {-25, 41}},    {tag("ybtn_n"), {-52, 10}},   {tag("xbtn_n"), {-24, -21}},
-    {tag("item_y_n"), {-98, 6}},  {tag("item_x_n"), {-67, -24}}, {tag("item_b_n"), {-46, 35}}, {tag("a_text_n"), {22, 38}},
-    {tag("y_text_n"), {-73, 10}}, {tag("x_text_n"), {-65, -21}}, {tag("b_text_n"), {-42, 33}}, {tag("zbtn_n"), {59, -27}},
-    {tag("midona"), {65, -8}, tag("zbtn_n")}, {tag("g_zbtn_n"), {260, 0}, tag("z_gc_n")},
+constexpr float ButtonSize = 28, MapSelectWidth = 50;
+constexpr Point PlayMiddle = {-44, 10}, MenuMiddle = {-64, 10};
+constexpr Point beside(Point middle, float x, float y) {
+    return {middle.x + x, middle.y + y};
+}
+constexpr Place PlayPlaces[] = {
+    {tag("xbtn_n"), beside(PlayMiddle, 0, -ButtonSize)}, {tag("ybtn_n"), beside(PlayMiddle, -ButtonSize, 0)},
+    {tag("abtn_n"), beside(PlayMiddle, ButtonSize, 0)},  {tag("bbtn_n"), beside(PlayMiddle, 0, ButtonSize)},
+    {tag("item_y_n"), beside(PlayMiddle, -72, 2)},       {tag("item_x_n"), beside(PlayMiddle, -52, -40)},
+    {tag("item_b_n"), beside(PlayMiddle, -21, 24)},      {tag("uzu_n"), beside(PlayMiddle, -41, -45)},
+    {tag("zbtn_n"), {59, -27}},                          {tag("midona"), {65, -8}, tag("zbtn_n")},
+};
+constexpr Place MenuPlaces[] = {
+    {tag("abtn_n"), beside(MenuMiddle, ButtonSize, 0)},  {tag("bbtn_n"), beside(MenuMiddle, 0, ButtonSize)},
+    {tag("abtn_n1"), beside(MenuMiddle, ButtonSize, 0)}, {tag("bbtn_n1"), beside(MenuMiddle, 0, ButtonSize)},
+    {tag("uzu_n"), beside(MenuMiddle, -41, -45)},        {tag("g_zbtn_n"), {260, 0}, tag("z_gc_n")},
+    {tag("zbtn_n1"), beside(MenuMiddle, ButtonSize, -37)},
 };
 
-/** Does nothing for SELECT and START once they have their size, so that a layout can come here twice. */
-void fit_overlays(std::span<Pane> panes, std::span<const Overlay> overlays) {
+/** The words that say what a button does. They are next to it: right of A, left of the others. */
+struct Words {
+    uint64_t pane, button, other;
+    bool right;
+    float below = 0;  // the place of the button
+};
+constexpr Words ButtonWords[] = {
+    {tag("a_text_n"), tag("abtn_n"), tag("abtn_n1"), true},
+    {tag("b_text_n"), tag("bbtn_n"), tag("bbtn_n1"), false},
+    {tag("x_text_n"), tag("xbtn_n"), 0, false},
+    {tag("y_text_n"), tag("ybtn_n"), 0, false},
+    {tag("z_text_n"), tag("zbtn_n1"), 0, false, 6},  // on the map
+};
+
+/** The boxes in the pane are the words themselves and their shadows, which are up to two units away. */
+void place_words(std::span<Pane> panes, Pane& words, const Pane& button, bool right, float reach, float below) {
+    const Pane* last = nullptr;
+    for (const Pane& box : panes) {
+        if (box.parent() == words.data()) {
+            last = &box;
+        }
+    }
+    if (last == nullptr) {
+        return;
+    }
+    // The place of a box is that of its upper right corner
+    const Point old = last->place(), corner = {right ? last->width() : 0, -last->height() / 2};
+    for (Pane& box : panes) {
+        if (box.parent() == words.data()) {
+            const Point place = box.place();
+            box.move({place.x - old.x + corner.x, place.y - old.y + corner.y});
+            box.bind_words(right);
+        }
+    }
+    const Point middle = button.place();
+    words.move({middle.x + (right ? reach : -reach), middle.y + below});
+}
+
+// The two greys of the buttons, the upper part of a button and its lower one, and that of the symbols
+constexpr uint8_t ButtonGrey = 166, LowerGrey = 100, SymbolGrey = 194;
+
+/** How large the buttons are where there is little room for them, or where the game makes them larger. */
+struct Size {
+    uint64_t pane;
+    float size;
+};
+constexpr Size Sizes[] = {
+    {tag("abtn"), 20},  {tag("w_abtn"), 20},   {tag("wabtn"), 25}, {tag("wbbtn"), 25},
+    {tag("xbtn"), 26},  {tag("ybtn"), 26},
+};
+constexpr float PlayScaleAB = 1.1f;
+
+bool is_one_of(std::string_view name, std::initializer_list<std::string_view> names) {
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+void set_color(uint8_t* color, uint8_t grey) {
+    for (uint32_t i = 0; i < 3; i++) {
+        color[2 * i] = 0;
+        color[2 * i + 1] = grey;
+    }
+}
+
+void set_corners(const Pane& pane, uint8_t upper, uint8_t lower) {
+    uint8_t* const corners = Materials::corners(pane);
+    for (uint32_t i = 0; i < 16; i++) {
+        if (i % 4 != 3) {
+            corners[i] = i < 8 ? upper : lower;
+        }
+    }
+}
+
+/** Makes a round button or the plate of SELECT grey. The game itself has this grey for X and Y while it is played. */
+void paint_button(const Materials& materials, const Pane& pane, bool playing) {
+    uint8_t* const white = materials.white(pane);
+    if (white == nullptr) {
+        return;
+    }
+    if (number(white + 6, 2) == 0) {
+        // The texture is as it is, with no colour from the material
+        set_corners(pane, ButtonGrey, ButtonGrey * LowerGrey / 255);
+    } else {
+        set_color(white, ButtonGrey);
+        set_color(materials.black(pane), 0);
+        set_corners(pane, 255, LowerGrey);
+    }
+    constexpr uint8_t PlayAlpha[] = {0xAD, 0xDA, 0xB0, 0xD2};
+    for (uint32_t i = 0; i < 4; i++) {
+        Materials::corners(pane)[4 * i + 3] = playing ? PlayAlpha[i] : 255;
+    }
+}
+
+/** All buttons with a symbol have the same size and the same grey, where they had three sizes and four colours. */
+void fit_symbols(std::span<Pane> panes, const Materials& materials, bool playing) {
+    const auto is_symbol = [&](const Pane& pane) {
+        return is_one_of(materials.texture(pane), {"tt_zelda_button_a_text.bti", "tt_zelda_button_a_8ia.bti", "tt_zelda_button_b_text.bti",
+                                                   "tt_zelda_button_x_text.bti", "tt_zelda_button_y_text.bti"});
+    };
+    const auto is_base = [&](const Pane& pane) {
+        return is_one_of(materials.texture(pane), {"tt_zelda_button_ab_maru.bti", "tt_zelda_button_x_base.bti", "tt_zelda_button_y_base.bti"});
+    };
+    const auto is_shadow = [&](const Pane& pane) {
+        const uint8_t* const white = materials.white(pane);
+        return white != nullptr && number(white, 4) == 0 && number(white + 4, 2) == 0 && number(white + 6, 2) != 0;
+    };
     for (Pane& pane : panes) {
-        for (const Overlay& overlay : overlays) {
-            if (pane.name() != overlay.pane) {
+        if (is_symbol(pane)) {
+            // The textures are squares now
+            const float size = (pane.width() + pane.height()) / 2;
+            pane.place(pane.middle(false), size, size);
+        }
+    }
+    for (Pane& button : panes) {
+        if (!is_base(button) || is_shadow(button)) {
+            continue;
+        }
+        const auto symbol = std::find_if(panes.begin(), panes.end(), [&](const Pane& each) { return each.parent() == button.parent() && is_symbol(each); });
+        if (symbol == panes.end()) {
+            continue;
+        }
+        const auto* const found = std::find_if(std::begin(Sizes), std::end(Sizes), [&](const Size& each) { return each.pane == button.name(); });
+        float size = found != std::end(Sizes) ? found->size : ButtonSize;
+        if (playing && (button.name() == tag("a_btn") || button.name() == tag("b_btn"))) {
+            size /= PlayScaleAB;
+        }
+        Point middle = button.middle(false);
+        if (std::abs(middle.x) < 6 && std::abs(middle.y) < 6) {
+            middle = {0, 0};
+        }
+        button.place(middle, size, size);
+        paint_button(materials, button, playing);
+        symbol->place(middle, size * 0.54f, size * 0.54f);
+        const uint8_t* const white = materials.white(*symbol);
+        if (white == nullptr || number(white + 6, 2) == 0 || number(white, 2) == 255) {
+            set_corners(*symbol, SymbolGrey, SymbolGrey);
+        }
+        for (Pane& other : panes) {
+            const bool inside = other.parent() == button.data();
+            if (!inside && other.parent() != button.parent()) {
                 continue;
             }
-            for (const Pane& button : panes) {
-                const bool inside = pane.parent() == button.data();
-                if (button.name() != overlay.button || (!inside && pane.parent() != button.parent())) {
-                    continue;
-                }
-                if (overlays.data() == LongOverlays && button.width() != button.height()) {
-                    continue;
-                }
-                const Point middle = button.middle(inside);
-                const float across = std::min(button.width(), button.height()) * overlay.scale;
-                pane.place({middle.x, middle.y - across * overlay.up}, across * overlay.width, across * overlay.height);
+            if (materials.texture(other) == "bow_light.bti") {
+                const Point center = inside ? button.middle(true) : middle;
+                other.place({center.x, center.y - size * 0.04f}, size * 0.85f, size * 0.85f);
+            } else if (is_shadow(other) && (is_base(other) || is_one_of(materials.texture(other), {"tt_zelda_button_x.bti", "tt_zelda_button_y.bti"}))) {
+                const bool below = !is_base(other);
+                other.place({middle.x, middle.y + (below ? 2 : 0)}, size + (below ? 3 : 6), size + (below ? 3 : 6));
             }
         }
+    }
+}
+
+/** SELECT and START, and the stick that was yellow. Does nothing once they have their size, so that a layout can come here twice. */
+void fit_others(std::span<Pane> panes, const Materials& materials) {
+    const auto is_plate = [&](const Pane& pane) { return materials.texture(pane) == "im_zelda_button_z_base.bti"; };
+    for (Pane& button : panes) {
+        if (is_one_of(materials.texture(button), {"c_stick_anim_otah.10.bti", "font_09_2.bti"}) && materials.white(button) != nullptr) {
+            set_color(materials.white(button), 255);
+            set_corners(button, 255, 200);
+        }
+        const auto* const found = std::find_if(std::begin(LongOverlays), std::end(LongOverlays), [&](const Overlay& each) { return each.button == button.name(); });
+        if (found == std::end(LongOverlays) || button.width() != button.height()) {
+            continue;
+        }
+        for (Pane& pane : panes) {
+            const bool inside = pane.parent() == button.data();
+            if (!inside && pane.parent() != button.parent()) {
+                continue;
+            }
+            for (const Overlay& overlay : LongOverlays) {
+                if (pane.name() == overlay.pane && button.name() == overlay.button) {
+                    const Point middle = button.middle(inside);
+                    const float across = button.width() * overlay.scale;
+                    pane.place({middle.x, middle.y - across * overlay.up}, across * overlay.width, across * overlay.height);
+                    if (is_one_of(materials.texture(pane), {"im_zelda_button_z_text.bti", "tt_start_00.bti"})) {
+                        set_corners(pane, SymbolGrey, SymbolGrey);
+                    }
+                }
+            }
+        }
+        const float texel = button.width() * found->scale * LongTexel;
+        button.place(button.middle(false), LongWidth * texel, LongHeight * texel);
+        if (!is_plate(button)) {
+            // START was as round as A
+            const auto plate = std::find_if(panes.begin(), panes.end(), is_plate);
+            if (plate != panes.end()) {
+                materials.use_texture_of(button, *plate);
+            }
+        }
+        paint_button(materials, button, false);
     }
 }
 
@@ -418,6 +647,7 @@ void fit_layout(uint8_t* layout) noexcept {
     }
     const uint8_t* const end = layout + number(layout + 8, 4);
     std::vector<Pane> panes;
+    Materials materials;
     std::vector<const uint8_t*> parents{nullptr};
     const uint8_t* last = nullptr;
     for (uint8_t* block = layout + 0x20; block + 8 <= end;) {
@@ -426,6 +656,10 @@ void fit_layout(uint8_t* layout) noexcept {
             parents.push_back(last);
         } else if (type == kind("END1")) {
             parents.pop_back();
+        } else if (type == kind("TEX1")) {
+            materials.textures = block;
+        } else if (type == kind("MAT1")) {
+            materials.materials = block;
         } else if (type == kind("PAN2") || type == kind("PIC2") || type == kind("WIN2") || type == kind("TBX2")) {
             last = type == kind("PAN2") ? block : block + 8;
             panes.emplace_back(const_cast<uint8_t*>(last), parents.back());
@@ -435,29 +669,29 @@ void fit_layout(uint8_t* layout) noexcept {
         }
         block += size;
     }
+    const auto find = [&](uint64_t name) {
+        const auto found = std::find_if(panes.begin(), panes.end(), [&](const Pane& each) { return each.name() == name; });
+        return found != panes.end() ? &*found : nullptr;
+    };
+    const bool playing = find(tag("cont_n")) != nullptr && find(tag("xbtn_n")) != nullptr;
+    const std::span<const Place> places = playing ? std::span<const Place>(PlayPlaces) : MenuPlaces;
     for (Pane& pane : panes) {
         const auto parent = std::find_if(panes.begin(), panes.end(), [&](const Pane& each) { return each.data() == pane.parent(); });
-        const auto* const found = std::find_if(std::begin(Places), std::end(Places), [&](const Place& each) { return each.pane == pane.name(); });
-        if (parent != panes.end() && found != std::end(Places) && parent->name() == found->parent) {
+        const auto found = std::find_if(places.begin(), places.end(), [&](const Place& each) { return each.pane == pane.name(); });
+        if (parent != panes.end() && found != places.end() && parent->name() == found->parent) {
             pane.move(found->place);
-            if (pane.name() == tag("a_text_n")) {
-                for (Pane& words : panes) {
-                    if (words.parent() == pane.data()) {
-                        words.center_words();
-                    }
-                }
-            }
         }
     }
-    fit_overlays(panes, Overlays);
-    fit_overlays(panes, LongOverlays);
-    for (Pane& pane : panes) {
-        const auto* const found = std::find_if(std::begin(LongOverlays), std::end(LongOverlays), [&](const Overlay& each) { return each.button == pane.name(); });
-        if (found != std::end(LongOverlays) && pane.width() == pane.height()) {
-            const float texel = pane.width() * found->scale * LongTexel;
-            pane.place(pane.middle(false), LongWidth * texel, LongHeight * texel);
+    for (const Words& each : ButtonWords) {
+        Pane* const words = find(each.pane);
+        const Pane* const button = find(each.button) != nullptr ? find(each.button) : find(each.other);
+        if (words != nullptr && button != nullptr && find(tag("cont_n")) != nullptr && words->parent() == find(tag("cont_n"))->data() &&
+            button->parent() == words->parent()) {
+            place_words(panes, *words, *button, each.right, (each.button == tag("zbtn_n1") ? MapSelectWidth : ButtonSize) / 2 + 5, each.below);
         }
     }
+    fit_symbols(panes, materials, playing);
+    fit_others(panes, materials);
 }
 
 bool draw_button(const char* name, uint8_t* image) noexcept {

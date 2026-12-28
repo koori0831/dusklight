@@ -26,6 +26,8 @@
 #include "internal.hpp"
 #include "shader_cache.hpp"
 
+extern "C" void sceGxmDepthStencilSurfaceSetBackgroundMask(SceGxmDepthStencilSurface* surface, SceBool mask);  // the SDK only has its stub
+
 namespace vita::gx {
 namespace {
 
@@ -106,9 +108,10 @@ struct Target {
     uint32_t width = 0, height = 0, stride = 0;  // in pixels
     uint8_t* pixels = nullptr;
     uint8_t* depth = nullptr;
-    uint8_t* stencil = nullptr;  // only for draw_mask: GXM refuses a stencil test without it
+    uint8_t* stencil = nullptr;  // only for draw_mask
     SceGxmSyncObject* sync = nullptr;
     bool depthStored = false;  // a scene left its depth in the memory
+    bool masked = false;       // and a mask, see draw_mask
     float backgroundDepth = 1;
     Clear clear;               // to do at the start of the next scene
     SceGxmColorSurface colorSurface{};
@@ -291,12 +294,13 @@ bool begin_scene(Target& target, bool withDepth) {
     }
     if (withDepth) {
         const uint32_t stride = (target.width + TileSize - 1) & ~(TileSize - 1);
-        if (!check(sceGxmDepthStencilSurfaceInit(&target.depthSurface, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8,
+        if (!check(sceGxmDepthStencilSurfaceInit(&target.depthSurface, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32M_S8,
                                                  SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, stride, target.depth, target.stencil),
                    "sceGxmDepthStencilSurfaceInit")) {
             return false;
         }
         sceGxmDepthStencilSurfaceSetBackgroundDepth(&target.depthSurface, target.backgroundDepth);
+        sceGxmDepthStencilSurfaceSetBackgroundMask(&target.depthSurface, SCE_TRUE);
         sceGxmDepthStencilSurfaceSetForceLoadMode(
             &target.depthSurface, target.depthStored ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED);
         sceGxmDepthStencilSurfaceSetForceStoreMode(&target.depthSurface, SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED);
@@ -314,7 +318,7 @@ bool begin_scene(Target& target, bool withDepth) {
     s_scene++;
     s_bound = {};
     s_viewDirty = true;
-    s_masked = false;
+    s_masked = withDepth && target.depthStored && target.masked;
     sceGxmSetTwoSidedEnable(s_context, SCE_GXM_TWO_SIDED_DISABLED);
     sceGxmSetFrontStencilFunc(s_context, SCE_GXM_STENCIL_FUNC_ALWAYS, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP,
                               SCE_GXM_STENCIL_OP_KEEP, 0, 0);
@@ -335,10 +339,14 @@ void end_scene() {
         kick_scene();
         s_inScene = false;
         s_target->depthStored = true;
+        s_target->masked = s_masked;
     }
 }
 
-/** Lets through only what lies in `rect`, to the pixel. */
+/**
+ * Lets through only what lies in `rect`, to the pixel. The mask is a bit of the depth: the M of the format DF32M.
+ * With a format that has none the console refuses these draws with 0x805B001F. No emulator shows that.
+ */
 void draw_mask(const Target& target, const ClipRect* rect) {
     if (s_maskProgram == nullptr || s_quadProgram == nullptr) {
         return;
@@ -446,7 +454,7 @@ void copy_target(Target& source, const ClipRect& rect, GpuTexture& result, const
     capture_copy(source.pixels, result.memory, result.width, result.height, uv, expression, fromDepth, smooth);
 
     SceGxmTexture texture;
-    const int made = fromDepth ? sceGxmTextureInitLinearStrided(&texture, source.depth, SCE_GXM_TEXTURE_FORMAT_F32_R, source.width, source.height,
+    const int made = fromDepth ? sceGxmTextureInitLinearStrided(&texture, source.depth, SCE_GXM_TEXTURE_FORMAT_F32M_R, source.width, source.height,
                                                                 ((source.width + TileSize - 1) & ~(TileSize - 1)) * 4) :
                                  sceGxmTextureInitLinear(&texture, source.pixels, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, source.width,
                                                          source.height, 1);
@@ -690,6 +698,9 @@ bool ensure_scene() noexcept {
     }
     s_inScene = true;
     if (s_target->clear.mask != 0 || s_target->clear.depth) {
+        if (s_masked) {
+            draw_mask(*s_target, nullptr);
+        }
         draw_clear(*s_target, s_target->clear);
         s_target->clear = {};
     }

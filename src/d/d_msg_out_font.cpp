@@ -111,6 +111,13 @@ void COutFont_c::createPane() {
 
         mpPane[i] = JKR_NEW J2DPicture(img);
         switch (i) {
+#if TARGET_VITA
+        // All buttons are grey, as on the console
+        case 0:
+        case 1:
+        case 2:
+        case vita::SelectIcon:
+#else
         case 0:
             mpPane[i]->setBlackWhite(JUtility::TColor(255, 255, 255, 0),
                                      JUtility::TColor(98, 163, 46, 255));
@@ -123,6 +130,7 @@ void COutFont_c::createPane() {
             mpPane[i]->setBlackWhite(JUtility::TColor(0, 0, 0, 0),
                                      JUtility::TColor(255, 200, 50, 255));
             break;
+#endif
         case 3:
         case 4:
         case 5:
@@ -136,10 +144,12 @@ void COutFont_c::createPane() {
                                          JUtility::TColor(200, 200, 200, 255));
             }
             break;
+#if !TARGET_VITA
         case 7:
             mpPane[i]->setBlackWhite(JUtility::TColor(255, 255, 255, 0),
                                      JUtility::TColor(80, 70, 165, 255));
             break;
+#endif
         case 9:
         case 0xe:
         case 0xf:

@@ -4,6 +4,8 @@
 #include <psp2/kernel/sysmem.h>
 
 #include <algorithm>
+#include <atomic>
+#include <bit>
 
 #include "internal.hpp"
 
@@ -16,11 +18,16 @@ constexpr uint32_t PieceAlignment = 64;
 }  // namespace
 
 bool check(int result, const char* what) noexcept {
-    if (result < 0) {
-        Log.error("{} failed: 0x{:08X}", what, uint32_t(result));
-        return false;
+    if (result >= 0) {
+        return true;
     }
-    return true;
+    // A line takes 12 ms on the memory card, and what fails once mostly fails in every picture.
+    static std::atomic<uint32_t> s_failures{0};
+    const uint32_t failures = s_failures.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (failures <= 20 || std::has_single_bit(failures)) {
+        Log.error("{} failed: 0x{:08X}, failure {}", what, uint32_t(result), failures);
+    }
+    return false;
 }
 
 bool allocate_block(GpuBlock& block, const char* name, Placement placement, uint32_t size, bool gpuWrites) noexcept {
