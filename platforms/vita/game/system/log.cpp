@@ -81,7 +81,9 @@ void write_line(borealis::LogLevel level, std::string_view module, std::string_v
 void vita::open_log() {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(DataFolder, 0777);
-    const std::string path = std::string(DataFolder) + "/dusklight.log";
+    const std::string path = std::string(DataFolder) + "/dusklight.log", last = std::string(DataFolder) + "/dusklight_last.log";
+    sceIoRemove(last.c_str());
+    sceIoRename(path.c_str(), last.c_str());
     s_file = sceIoOpen(path.c_str(), SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     const SceUID thread = sceKernelCreateThread("log", log_thread, Priority, StackBytes, 0, 0, nullptr);
     if (thread >= 0) {

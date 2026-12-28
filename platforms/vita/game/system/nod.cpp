@@ -79,9 +79,9 @@ private:
     };
 
     static int64_t system_read(SceUID file, uint64_t offset, void* out, size_t length) {
-        const uint64_t start = sceKernelGetProcessTimeWide();
+        vita::profile::DiscRead read;
         const int64_t got = sceIoPread(file, out, length, offset);
-        vita::profile::count_disc_read(uint32_t(std::max<int64_t>(got, 0)), uint32_t(sceKernelGetProcessTimeWide() - start));
+        read.got(uint32_t(std::max<int64_t>(got, 0)));
         return got;
     }
 

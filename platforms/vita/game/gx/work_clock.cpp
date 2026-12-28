@@ -30,6 +30,13 @@ Parts s_parts;
 }  // namespace
 
 bool g_measuresWork = false;
+constinit std::atomic<Work> g_work{Work::Waits};
+
+const char* work_name(Work work) noexcept {
+    constexpr std::array<const char*, Works> Names = {"commands", "states", "textures", "uniforms", "vertices",
+                                                      "meshes", "calls", "scenes", "waits for the game", "waits for the GPU"};
+    return Names[uint32_t(work)];
+}
 
 Work Working::change(Work work) noexcept {
     const uint64_t now = sceKernelGetProcessTimeWide();

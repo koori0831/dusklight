@@ -1,6 +1,7 @@
 #pragma once
 /** What the drawing thread spends its time on. The time of a part does not include that of the parts within it. */
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <span>
 
@@ -16,20 +17,27 @@ enum class Work : uint8_t {
     Calls,     // of the GPU library, for each draw
     Scenes,    // its beginnings and ends, copies and effects
     Waits,     // for commands
+    GpuWaits,
 };
-constexpr uint32_t Works = 9;
+constexpr uint32_t Works = 10;
+const char* work_name(Work work) noexcept;
+
+/** What the drawing thread is at right now. */
+extern std::atomic<Work> g_work;
 
 /** Asking for the time hundreds of times takes long itself, so only a few frames are measured. */
 extern bool g_measuresWork;
 
 class Working {
 public:
-    explicit Working(Work work) noexcept : mMeasures(g_measuresWork) {
+    explicit Working(Work work) noexcept : mLast(g_work.load(std::memory_order_relaxed)), mMeasures(g_measuresWork) {
+        g_work.store(work, std::memory_order_relaxed);
         if (mMeasures) {
             mOuter = change(work);
         }
     }
     ~Working() {
+        g_work.store(mLast, std::memory_order_relaxed);
         if (mMeasures) {
             change(mOuter);
         }
@@ -40,6 +48,7 @@ public:
 private:
     static Work change(Work work) noexcept;
 
+    Work mLast;
     bool mMeasures;
     Work mOuter = Work::Commands;
 };

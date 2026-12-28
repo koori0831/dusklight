@@ -55,6 +55,7 @@
 #include "nod.hpp"
 #include "sampler.hpp"
 #include "tour.hpp"
+#include "watcher.hpp"
 #include "training.hpp"
 
 // Memory for malloc: the game's own heaps (see host.cpp), and everything that Aurora and the C++
@@ -246,6 +247,7 @@ int game_thread(SceSize, void*) {
     create_game();
     vita::tour::load();
     vita::pace::load();
+    vita::start_watcher();
     DuskLog.info("The game starts");
     dusk::game_clock::initialize();
     while (dusk::IsRunning) {
@@ -255,6 +257,7 @@ int game_thread(SceSize, void*) {
             vita::gx::add_idle_time(vita::pace::take_idle_time());
             aurora_end_frame();
             vita::profile::count_frame();
+            vita::picture_ends();
             vita::write_training();
         }
     }

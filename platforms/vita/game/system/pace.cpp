@@ -1,4 +1,5 @@
 #include <vita/pace.hpp>
+#include <vita/profile.hpp>
 
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
@@ -68,6 +69,7 @@ void end_step_without_picture() noexcept { s_skips = false; }
 bool skips_picture() noexcept { return s_skips; }
 
 void wait_for_step() noexcept {
+    VITA_ZONE("waits for the next step");
     const int64_t start = now();
     int64_t time = start;
     while (time < s_nextStep && !s_hurries) {

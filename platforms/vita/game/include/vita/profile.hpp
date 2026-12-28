@@ -3,7 +3,9 @@
  * Where the time of the game's own thread goes, for the log. The time of a zone does not include
  * that of the zones within it.
  */
+#include <atomic>
 #include <cstdint>
+#include <string>
 
 namespace vita::profile {
 
@@ -17,10 +19,16 @@ struct Site {
 /** To ask for the time takes as long as many of the functions that are measured, so only some frames do it. */
 extern bool g_measures;
 
+/** Where the game's own thread is right now. Null outside of all zones. */
+extern std::atomic<const Site*> g_now;
+
 class Zone {
 public:
-    explicit Zone(Site& site) noexcept : mOuter(g_measures ? enter(site) : nullptr) {}
+    explicit Zone(Site& site) noexcept : mLast(g_now.load(std::memory_order_relaxed)), mOuter(g_measures ? enter(site) : nullptr) {
+        g_now.store(&site, std::memory_order_relaxed);
+    }
     ~Zone() {
+        g_now.store(mLast, std::memory_order_relaxed);
         if (mOuter != nullptr) {
             leave(*mOuter);
         }
@@ -32,8 +40,11 @@ private:
     static Site* enter(Site& site) noexcept;
     static void leave(Site& outer) noexcept;
 
+    const Site* mLast;
     Site* mOuter;
 };
+
+std::string site_name(const Site* site);
 
 /** The zone of one kind of process, by its number among the profiles. */
 Site& process_site(int number, bool draws) noexcept;
@@ -41,8 +52,21 @@ Site& process_site(int number, bool draws) noexcept;
 /** At the end of a frame. Writes to the log from time to time. */
 void count_frame();
 
-/** A read of the disc image, on any thread. */
-void count_disc_read(uint32_t bytes, uint32_t microseconds) noexcept;
+/** While there is one of these, a thread reads the disc image. */
+class DiscRead {
+public:
+    DiscRead() noexcept;
+    ~DiscRead();
+    DiscRead(const DiscRead&) = delete;
+    DiscRead& operator=(const DiscRead&) = delete;
+
+    void got(uint32_t bytes) noexcept { mBytes = bytes; }
+
+private:
+    uint64_t mStart;
+    uint32_t mBytes = 0;
+};
+bool reads_disc() noexcept;
 
 }  // namespace vita::profile
 

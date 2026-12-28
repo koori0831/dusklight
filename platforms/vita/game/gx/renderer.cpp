@@ -43,6 +43,7 @@ struct Report {
     uint64_t last = 0;
     uint64_t gameWaits = 0, gameIdle = 0, drawingIdle = 0, gpuWaits = 0;
     std::array<uint64_t, SceneKinds> gpu{};
+    uint32_t mostGpu = 0;
     DrawCounts counts;
 };
 Report s_report;
@@ -56,8 +57,9 @@ void write_report(uint64_t now) {
              float(s_report.slowest) / 1000, time(rest(all, s_report.gameWaits + s_report.gameIdle)), time(s_report.gameWaits),
              time(s_report.gameIdle), time(std::accumulate(s_report.gpu.begin(), s_report.gpu.end(), uint64_t(0))));
     const auto gpu = [&](SceneKind kind) { return time(s_report.gpu[uint32_t(kind)]); };
-    Log.info("GPU: {:.1f} ms for the world, {:.1f} for the rest of the picture, {:.1f} for shadows and the map, {:.1f} for copies and effects",
-             gpu(SceneKind::World), gpu(SceneKind::Rest), gpu(SceneKind::Offscreen), gpu(SceneKind::Texture));
+    Log.info("GPU: {:.1f} ms for the world, {:.1f} for the rest of the picture, {:.1f} for shadows and the map, {:.1f} for copies and effects. The most for one "
+             "picture: {:.1f}",
+             gpu(SceneKind::World), gpu(SceneKind::Rest), gpu(SceneKind::Offscreen), gpu(SceneKind::Texture), float(s_report.mostGpu) / 1000);
     const std::array<float, Works> times = take_work_times();
     const auto work = [&](Work part) { return times[uint32_t(part)] / 1000; };
     Log.info("drawing {:.1f} ms: commands {:.1f}, states {:.1f}, textures {:.1f}, uniforms {:.1f}, vertices {:.1f}, meshes {:.1f}, calls {:.1f}, "
@@ -98,9 +100,13 @@ void add_to_report() {
     s_report.gameIdle += s_idle.exchange(0, std::memory_order_relaxed);
     s_report.drawingIdle += take_drawing_idle_time();
     s_report.gpuWaits += take_gpu_wait_time();
+    uint32_t gpu = 0;
     for (uint32_t i = 0; i < SceneKinds; i++) {
-        s_report.gpu[i] += take_gpu_time(SceneKind(i));
+        const uint32_t part = take_gpu_time(SceneKind(i));
+        s_report.gpu[i] += part;
+        gpu += part;
     }
+    s_report.mostGpu = std::max(s_report.mostGpu, gpu);
     s_report.counts.draws += counts.draws;
     s_report.counts.states += counts.states;
     s_report.counts.updates += counts.updates;

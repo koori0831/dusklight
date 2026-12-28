@@ -670,7 +670,7 @@ void start_frame() noexcept {
     s_frame++;
     FrameSlot& now = slot();
     if (now.done.address != nullptr) {
-        const Working working(Work::Waits);
+        const Working working(Work::GpuWaits);
         const uint64_t start = sceKernelGetProcessTimeWide();
         sceGxmNotificationWait(&now.done);
         s_gpuWait += uint32_t(sceKernelGetProcessTimeWide() - start);
@@ -716,7 +716,7 @@ void finish_frame() noexcept {
     s_frameActive = false;
     sceGxmPadHeartbeat(&s_screen.colorSurface, s_sync[s_back]);
     const DisplayData data{s_display[s_back].base};
-    const Working working(Work::Waits);
+    const Working working(Work::GpuWaits);
     const uint64_t start = sceKernelGetProcessTimeWide();
     check(sceGxmDisplayQueueAddEntry(s_sync[s_front], s_sync[s_back], &data), "sceGxmDisplayQueueAddEntry");
     s_gpuWait += uint32_t(sceKernelGetProcessTimeWide() - start);

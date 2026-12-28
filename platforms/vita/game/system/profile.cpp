@@ -26,7 +26,7 @@ Site* s_current = &s_rest;
 uint64_t s_last = 0;
 std::array<Site, Processes * 2> s_processes{};  // first for the logic, then for the drawing
 
-std::atomic<uint32_t> s_discBytes{0}, s_discTime{0};
+std::atomic<uint32_t> s_discBytes{0}, s_discTime{0}, s_discReads{0};
 
 /** The time since the last switch belongs to the zone that ends or is interrupted. */
 void switch_to(Site& site) noexcept {
@@ -36,18 +36,22 @@ void switch_to(Site& site) noexcept {
     s_current = &site;
 }
 
-std::string site_name(const Site& site) {
-    if (site.name != nullptr) {
-        return site.name;
-    }
-    const auto index = uint32_t(&site - s_processes.data());
-    const char* const name = GetProcName(index % Processes);
-    return fmt::format("{}{}", index < Processes ? "" : "drawing of ", name != nullptr ? name : "?");
-}
-
 }  // namespace
 
 bool g_measures = false;
+constinit std::atomic<const Site*> g_now{nullptr};
+
+std::string site_name(const Site* site) {
+    if (site == nullptr) {
+        return s_rest.name;
+    }
+    if (site->name != nullptr) {
+        return site->name;
+    }
+    const auto index = uint32_t(site - s_processes.data());
+    const char* const name = GetProcName(index % Processes);
+    return fmt::format("{}{}", index < Processes ? "" : "drawing of ", name != nullptr ? name : "?");
+}
 
 Site* Zone::enter(Site& site) noexcept {
     Site* const outer = s_current;
@@ -76,10 +80,17 @@ Site& process_site(int number, bool draws) noexcept {
     return s_processes[uint32_t(number) % Processes + (draws ? Processes : 0)];
 }
 
-void count_disc_read(uint32_t bytes, uint32_t microseconds) noexcept {
-    s_discBytes.fetch_add(bytes, std::memory_order_relaxed);
-    s_discTime.fetch_add(microseconds, std::memory_order_relaxed);
+DiscRead::DiscRead() noexcept : mStart(sceKernelGetProcessTimeWide()) {
+    s_discReads.fetch_add(1, std::memory_order_relaxed);
 }
+
+DiscRead::~DiscRead() {
+    s_discReads.fetch_sub(1, std::memory_order_relaxed);
+    s_discBytes.fetch_add(mBytes, std::memory_order_relaxed);
+    s_discTime.fetch_add(uint32_t(sceKernelGetProcessTimeWide() - mStart), std::memory_order_relaxed);
+}
+
+bool reads_disc() noexcept { return s_discReads.load(std::memory_order_relaxed) != 0; }
 
 void count_frame() {
     static uint32_t frames = 0, measured = 0;
@@ -106,7 +117,7 @@ void count_frame() {
     std::sort(sites.begin(), sites.end(), [](const Site* a, const Site* b) { return a->time > b->time; });
     std::string text;
     for (size_t i = 0; i < std::min<size_t>(sites.size(), MostLines); i++) {
-        fmt::format_to(std::back_inserter(text), "{}{} {:.2f}", i == 0 ? "" : ", ", site_name(*sites[i]), float(sites[i]->time) / float(std::max(measured, 1u)) / 1000);
+        fmt::format_to(std::back_inserter(text), "{}{} {:.2f}", i == 0 ? "" : ", ", site_name(sites[i]), float(sites[i]->time) / float(std::max(measured, 1u)) / 1000);
     }
     DuskLog.info("ms per frame: {}", text);
     if (const uint32_t bytes = s_discBytes.exchange(0); bytes != 0) {
