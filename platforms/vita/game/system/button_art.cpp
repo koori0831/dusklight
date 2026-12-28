@@ -6,6 +6,7 @@
 #include <cstring>
 #include <iterator>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace vita {
@@ -13,7 +14,7 @@ namespace {
 
 // A is the circle, B the cross, X the triangle and Y the square, as in pad.cpp. The sticks carry the letter
 // that is next to them on the console: the left one is the control stick, the right one the C stick.
-enum class Symbol : uint8_t { None, Cross, Square, Circle, Triangle, Select, LeftStick, RightStick };
+enum class Symbol : uint8_t { None, Cross, Square, Circle, Triangle, Select, Start, LeftStick, RightStick };
 
 enum class Look : uint8_t {
     Bright,    // only the symbol, which is white. It lies over a texture with the button
@@ -35,8 +36,8 @@ struct Art {
     uint16_t width = 0, height = 0;
 };
 
-// SELECT is much wider than Z. These are the texels of the button and of the word on it.
-constexpr uint16_t SelectWidth = 72, SelectHeight = 32, WordWidth = 56, WordHeight = 16;
+// SELECT and START are much wider than Z and S. These are the texels of the button and of the word on it.
+constexpr uint16_t LongWidth = 72, LongHeight = 32, WordWidth = 56, WordHeight = 16;
 
 constexpr Art Arts[] = {
     // The display while the game is played, and menus
@@ -51,7 +52,8 @@ constexpr Art Arts[] = {
     {"tt_zelda_button_y_base.bti", Symbol::Square, Look::Button, 204},
     {"tt_zelda_button_y.bti", Symbol::Square, Look::Dark, 204},
     {"im_zelda_button_z_text.bti", Symbol::Select, Look::Bright, 255, WordWidth, WordHeight},
-    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Button, 255, SelectWidth, SelectHeight},
+    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Button, 255, LongWidth, LongHeight},
+    {"tt_start_00.bti", Symbol::Start, Look::Bright, 255, WordWidth, WordHeight},
     {"im_z_button_02.bti", Symbol::None, Look::Empty},
     {"tt_ia4_3d_btn.bti", Symbol::LeftStick, Look::Stick},
     {"tt_title3dstickanim_00.bti", Symbol::LeftStick, Look::Stick},
@@ -99,13 +101,33 @@ float to_round_box(Point p, float halfWidth, float halfHeight, float corner) {
     return std::hypot(std::max(x, 0.0f), std::max(y, 0.0f)) + std::min(std::max(x, y), 0.0f) - corner;
 }
 
-/** SELECT around the origin. A letter is two units high and one wide, and as far from the next one as a line is thick. */
-float to_select(Point p, float halfHeight, float line) {
-    static constexpr Point S[] = {{1, -1}, {0, -1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}}, E[] = {{1, -1}, {0, -1}, {0, 1}, {1, 1}}, Middle[] = {{0, 0}, {0.9f, 0}},
-                           L[] = {{0, -1}, {0, 1}, {1, 1}}, C[] = {{1, -1}, {0, -1}, {0, 1}, {1, 1}}, Top[] = {{0, -1}, {1, -1}}, Stem[] = {{0.5f, -1}, {0.5f, 1}};
+/** One of the letters in SELECT and START, which is two units high and one wide. */
+float to_letter(char letter, Point p, float unit, Point move) {
+    static constexpr Point A[] = {{0, 1}, {0, -1}, {1, -1}, {1, 1}}, C[] = {{1, -1}, {0, -1}, {0, 1}, {1, 1}}, L[] = {{0, -1}, {0, 1}, {1, 1}},
+                           R[] = {{0, 1}, {0, -1}, {1, -1}, {1, 0}, {0, 0}}, S[] = {{1, -1}, {0, -1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}},
+                           Middle[] = {{0, 0}, {0.9f, 0}}, Leg[] = {{0.4f, 0}, {1, 1}}, Top[] = {{0, -1}, {1, -1}}, Stem[] = {{0.5f, -1}, {0.5f, 1}};
+    const auto to = [&](const auto& points) { return to_lines(p, points, unit, move); };
+    switch (letter) {
+    case 'A': return std::min(to(A), to(Middle));
+    case 'C': return to(C);
+    case 'E': return std::min(to(C), to(Middle));
+    case 'L': return to(L);
+    case 'R': return std::min(to(R), to(Leg));
+    case 'S': return to(S);
+    case 'T': return std::min(to(Top), to(Stem));
+    default: return 1e9f;
+    }
+}
+
+/** A word around the origin. The letters are as far from each other as a line is thick. */
+float to_word(std::string_view word, Point p, float halfHeight, float line) {
     const float unit = halfHeight - line / 2, step = unit + 2 * line;
-    const auto letter = [&](const auto& points, float place) { return to_lines(p, points, unit, {(place - 2.5f) * step - unit / 2, 0}); };
-    return std::min({letter(S, 0), letter(E, 1), letter(Middle, 1), letter(L, 2), letter(E, 3), letter(Middle, 3), letter(C, 4), letter(Top, 5), letter(Stem, 5)}) - line / 2;
+    float nearest = 1e9f, x = -(float(word.size() - 1) * step + unit) / 2;
+    for (const char letter : word) {
+        nearest = std::min(nearest, to_letter(letter, p, unit, {x, 0}));
+        x += step;
+    }
+    return nearest - line / 2;
 }
 
 /** A symbol that fills a circle of the radius. */
@@ -153,8 +175,9 @@ Shade shade(const Art& art, Point p, float width, float height) {
     if (art.look == Look::Empty) {
         return {0, 0};
     }
-    if (art.symbol == Symbol::Select) {
-        const float outside = to_round_box(p, SelectWidth / 2 - 0.5f, 11, 10), word = cover(to_select(p, 6.3f, 1.8f));
+    if (art.symbol == Symbol::Select || art.symbol == Symbol::Start) {
+        const float outside = to_round_box(p, LongWidth / 2 - 0.5f, 11, 10);
+        const float word = cover(to_word(art.symbol == Symbol::Select ? "SELECT" : "START", p, 6.3f, 1.8f));
         return art.look == Look::Bright ? Shade{1, word} : Shade{cover(outside + 1.8f) * (art.look == Look::Dark ? 1 - word : 1), cover(outside)};
     }
     if (art.look == Look::Bright) {
@@ -268,6 +291,7 @@ private:
 struct Overlay {
     uint64_t pane, button;
     float up, width, height;
+    float scale = 1;  // of the button itself
 };
 constexpr Overlay round_light(const char* pane, const char* button) {
     return {tag(pane), tag(button), 0.04f, 0.85f, 0.85f};
@@ -276,17 +300,18 @@ constexpr Overlay Overlays[] = {
     round_light("x_btn_l", "x_btn"), round_light("x_btn_l", "xbtn"), round_light("y_btn_l", "y_btn"), round_light("y_btn_l", "ybtn"),
 };
 
-// SELECT lies flat and is wider than Z, whose pane is a square. This is a texel, as a part of that square.
-constexpr float SelectTexel = 1 / 44.0f;
-constexpr Overlay select_light(const char* pane, const char* button) {
-    return {tag(pane), tag(button), SelectTexel, 62 * SelectTexel, 18 * SelectTexel};
+// SELECT and START lie flat and are wider than Z and S, whose panes are squares. This is a texel, as a part of the square.
+constexpr float LongTexel = 1 / 44.0f;
+constexpr Overlay long_light(const char* pane, const char* button, float scale = 1) {
+    return {tag(pane), tag(button), 5 * LongTexel, 60 * LongTexel, 9 * LongTexel, scale};
 }
-constexpr Overlay select_word(const char* pane, const char* button) {
-    return {tag(pane), tag(button), 0, WordWidth * SelectTexel, WordHeight * SelectTexel};
+constexpr Overlay long_word(const char* pane, const char* button, float scale = 1) {
+    return {tag(pane), tag(button), 0, WordWidth * LongTexel, WordHeight * LongTexel, scale};
 }
-constexpr Overlay SelectOverlays[] = {
-    select_light("z_btnl", "zbtn"), select_light("z_btn_l", "z_btn"), select_light("g_zbtn_l", "g_zbtn"),
-    select_word("z_btn_t", "zbtn"), select_word("b_text_z", "zbtn"),  select_word("g_zbtn_t", "g_zbtn"),
+constexpr Overlay LongOverlays[] = {
+    long_light("z_btnl", "zbtn"), long_light("z_btn_l", "z_btn"), long_light("g_zbtn_l", "g_zbtn"),
+    long_word("z_btn_t", "zbtn"), long_word("b_text_z", "zbtn"),  long_word("g_zbtn_t", "g_zbtn"),
+    long_light("a_btn_l2", "a_btn2", 1.3f), long_word("a_btn_t1", "a_btn2", 1.3f),
 };
 
 uint32_t level(float value, uint32_t most) {
@@ -362,7 +387,7 @@ constexpr Place Places[] = {
     {tag("midona"), {65, -8}, tag("zbtn_n")}, {tag("g_zbtn_n"), {260, 0}, tag("z_gc_n")},
 };
 
-/** Does nothing for SELECT once that has its size, so that a layout can come here twice. */
+/** Does nothing for SELECT and START once they have their size, so that a layout can come here twice. */
 void fit_overlays(std::span<Pane> panes, std::span<const Overlay> overlays) {
     for (Pane& pane : panes) {
         for (const Overlay& overlay : overlays) {
@@ -374,11 +399,11 @@ void fit_overlays(std::span<Pane> panes, std::span<const Overlay> overlays) {
                 if (button.name() != overlay.button || (!inside && pane.parent() != button.parent())) {
                     continue;
                 }
-                if (overlays.data() == SelectOverlays && button.width() != button.height()) {
+                if (overlays.data() == LongOverlays && button.width() != button.height()) {
                     continue;
                 }
                 const Point middle = button.middle(inside);
-                const float across = std::min(button.width(), button.height());
+                const float across = std::min(button.width(), button.height()) * overlay.scale;
                 pane.place({middle.x, middle.y - across * overlay.up}, across * overlay.width, across * overlay.height);
             }
         }
@@ -425,11 +450,12 @@ void fit_layout(uint8_t* layout) noexcept {
         }
     }
     fit_overlays(panes, Overlays);
-    fit_overlays(panes, SelectOverlays);
+    fit_overlays(panes, LongOverlays);
     for (Pane& pane : panes) {
-        const bool isSelect = std::any_of(std::begin(SelectOverlays), std::end(SelectOverlays), [&](const Overlay& each) { return each.button == pane.name(); });
-        if (isSelect && pane.width() == pane.height()) {
-            pane.place(pane.middle(false), pane.width() * SelectWidth * SelectTexel, pane.width() * SelectHeight * SelectTexel);
+        const auto* const found = std::find_if(std::begin(LongOverlays), std::end(LongOverlays), [&](const Overlay& each) { return each.button == pane.name(); });
+        if (found != std::end(LongOverlays) && pane.width() == pane.height()) {
+            const float texel = pane.width() * found->scale * LongTexel;
+            pane.place(pane.middle(false), LongWidth * texel, LongHeight * texel);
         }
     }
 }
@@ -442,7 +468,7 @@ bool draw_button(const char* name, uint8_t* image) noexcept {
     const uint32_t format = image[0];
     uint32_t width = number(image + 2, 2), height = number(image + 4, 2);
     if (art->width != 0) {
-        if (format != FormatIA4 || art->width * art->height > width * height) {
+        if ((format != FormatIA4 && format != FormatI4) || art->width * art->height > width * height) {
             return false;
         }
         width = art->width;
@@ -464,14 +490,14 @@ bool draw_button(const char* name, uint8_t* image) noexcept {
 
 const uint8_t* select_icon(const uint8_t* image) noexcept {
     constexpr uint32_t Header = 32;
-    alignas(32) static uint8_t icon[Header + SelectWidth * SelectHeight];
+    alignas(32) static uint8_t icon[Header + LongWidth * LongHeight];
     if (icon[0x1F] != Header) {
         std::memcpy(icon, image, Header);
         icon[0] = FormatIA4;
-        set_size(icon, SelectWidth, SelectHeight);
+        set_size(icon, LongWidth, LongHeight);
         icon[0x1C] = icon[0x1D] = icon[0x1E] = 0;
         icon[0x1F] = Header;
-        draw({"", Symbol::Select, Look::Dark}, icon + Header, FormatIA4, SelectWidth, SelectHeight);
+        draw({"", Symbol::Select, Look::Dark}, icon + Header, FormatIA4, LongWidth, LongHeight);
     }
     return icon;
 }

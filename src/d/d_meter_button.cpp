@@ -1174,6 +1174,11 @@ void dMeterButton_c::screenInitButton() {
     mpButtonScreen->search(MULTI_CHAR('yaji_dn'))->hide();
     mpButtonScreen->search(MULTI_CHAR('yaji_rn'))->hide();
 
+#if TARGET_VITA
+    // START has the shape of SELECT, and not the round one that it shares with A
+    static_cast<J2DPicture*>(mpButtonScreen->search(MULTI_CHAR('a_btn2')))
+        ->changeTexture(static_cast<ResTIMG*>(dComIfGp_getMeterButtonArchive()->getResource('TIMG', "im_zelda_button_z_base.bti")), 0);
+#endif
     mpButtonS = JKR_NEW CPaneMgr(mpButtonScreen, MULTI_CHAR('sbtn_n'), 2, NULL);
     JUT_ASSERT(2002, mpButtonS != NULL);
     mpButtonS->setAlphaRate(0.0f);
