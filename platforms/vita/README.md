@@ -43,6 +43,10 @@ Without arguments, for example after a double click on Windows, the tool opens a
 The new package holds the game: keep it to yourself. Or install `dusklight_vita.vpk` as it is, and copy the disc
 image (`.iso`) to `ux0:data/dusklight_vita` and mods to the folder `mods` there.
 
+The installation of the whole package takes long. For a new version it is enough to copy `eboot.bin`, `shaders.list` and
+the folder `gxp` from it to `ux0:app/DUSKTP001`. That needs the first installation, though: "Refresh LiveArea" of VitaShell
+leaves out a folder without `sce_sys/package/head.bin`, which VitaShell writes when it installs a package.
+
 Circle is A, Cross B, Triangle X, Square Y, SELECT Z, and START, L, R and the pad are what they were. The left
 stick is the control stick, the right one the C stick. The game shows these in place of those of the GameCube
 (`game/system/button_art.cpp`).
