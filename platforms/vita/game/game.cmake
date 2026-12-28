@@ -199,7 +199,17 @@ vita_create_self(dusklight_eboot.bin dusklight_vita UNSAFE)
 set(VITA_SHADER_LIST "" CACHE FILEPATH "The shaders.list of consoles that played before, so that this one knows early what to compile")
 set(VITA_PACKAGE_FILES FILE ${CMAKE_CURRENT_LIST_DIR}/../sceneviewer/sce_sys/icon0.png sce_sys/icon0.png)
 if (VITA_SHADER_LIST)
-    list(APPEND VITA_PACKAGE_FILES FILE ${VITA_SHADER_LIST} shaders.list)
+    # With their texts, make_package.py can compile them on a PC. The program that writes these runs on this
+    # computer, so it is a project of its own, with the compiler of this computer.
+    include(ExternalProject)
+    set(shadertext ${CMAKE_BINARY_DIR}/shadertext/shadertext)
+    ExternalProject_Add(shadertext SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/../tools/shadertext
+        BINARY_DIR ${CMAKE_BINARY_DIR}/shadertext CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release -DXXHASH_DIR=${VITA_XXHASH_DIR}
+        BUILD_ALWAYS ON BUILD_BYPRODUCTS ${shadertext} INSTALL_COMMAND "")
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/shaders.cg
+        COMMAND ${shadertext} ${VITA_SHADER_LIST} ${CMAKE_BINARY_DIR}/shaders.cg
+        DEPENDS shadertext ${shadertext} ${VITA_SHADER_LIST} VERBATIM)
+    list(APPEND VITA_PACKAGE_FILES FILE ${VITA_SHADER_LIST} shaders.list FILE ${CMAKE_BINARY_DIR}/shaders.cg shaders.cg)
 endif ()
 set(VITA_MODS "" CACHE STRING "Mods (.dusk files, separated by ;) to put into the package")
 foreach (mod IN LISTS VITA_MODS)

@@ -3,7 +3,6 @@
 #include <psp2/io/fcntl.h>
 
 #include <algorithm>
-#include <cstring>
 #include <mutex>
 #include <unordered_set>
 #include <vector>
@@ -12,22 +11,13 @@
 
 #include "../system/log.hpp"
 #include "internal.hpp"
-#include "shader_writer.hpp"
+#include "shader_list_format.hpp"
 
 namespace vita::gx {
 namespace {
 
 constexpr aurora::Module Log{"shaders"};
 constexpr const char* PackageList = "app0:shaders.list";
-
-/** The start of a file. A file with keys of another shape is of no use. */
-struct Header {
-    std::array<char, 4> magic{'D', 'K', 'S', 'L'};
-    uint16_t version = 1;  // counts up when the fields of a key get another meaning
-    uint16_t vertexBytes = sizeof(VertexKey), stageBytes = sizeof(StageKey), fragmentBytes = offsetof(FragmentKey, stage);
-
-    bool operator==(const Header&) const = default;
-};
 
 struct Entry {
     bool fragment;
@@ -36,7 +26,7 @@ struct Entry {
 
 std::mutex s_mutex;  // for everything below
 std::unordered_set<uint64_t> s_known;
-std::vector<uint8_t> s_unsaved;  // entries of the file: whether it is a fragment shader, the size in two bytes, and the key
+std::vector<uint8_t> s_unsaved;  // entries of the file
 
 // Only for the shader thread
 std::vector<uint8_t> s_keys;
@@ -61,13 +51,6 @@ void remember(bool fragment, const void* key, uint32_t size) {
     }
 }
 
-bool fits(bool fragment, const uint8_t* key, uint32_t size) {
-    if (!fragment) {
-        return size == sizeof(VertexKey);
-    }
-    return size > offsetof(FragmentKey, stage) && key[0] <= MaxStages && size == offsetof(FragmentKey, stage) + key[0] * sizeof(StageKey);
-}
-
 /** False if there is no list, or none that can be used. */
 bool read_list(const std::string& path) {
     const SceUID file = sceIoOpen(path.c_str(), SCE_O_RDONLY, 0);
@@ -78,26 +61,17 @@ bool read_list(const std::string& path) {
     sceIoLseek(file, 0, SCE_SEEK_SET);
     const int got = sceIoRead(file, bytes.data(), SceSize(bytes.size()));
     sceIoClose(file);
-    Header header;
-    if (got != int(bytes.size()) || bytes.size() < sizeof header || std::memcmp(bytes.data(), &header, sizeof header) != 0) {
-        Log.warn("{} is of another version", path);
-        return false;
-    }
     const std::lock_guard lock(s_mutex);
-    for (size_t at = sizeof header; at + 3 <= bytes.size();) {
-        const bool fragment = bytes[at] != 0;
-        const uint32_t size = bytes[at + 1] | bytes[at + 2] << 8;
-        const uint8_t* const key = bytes.data() + at + 3;
-        at += 3 + size;
-        if (at > bytes.size() || !fits(fragment, key, size)) {
-            break;
-        }
+    const bool usable = got == int(bytes.size()) && read_keys(bytes, [](bool fragment, const uint8_t* key, uint32_t size) {
         if (learn(fragment, key, size)) {
             s_entries.push_back({fragment, uint32_t(s_keys.size()), size});
             s_keys.insert(s_keys.end(), key, key + size);
         }
+    });
+    if (!usable) {
+        Log.warn("{} is of another version", path);
     }
-    return true;
+    return usable;
 }
 
 }  // namespace
@@ -120,14 +94,7 @@ std::optional<ListedShader> next_listed_shader() {
         return std::nullopt;
     }
     const Entry entry = s_entries[s_next++];
-    if (entry.fragment) {
-        FragmentKey key{};
-        std::memcpy(&key, s_keys.data() + entry.offset, entry.size);
-        return ListedShader{true, write_fragment_shader(key).cg};
-    }
-    VertexKey key{};
-    std::memcpy(&key, s_keys.data() + entry.offset, entry.size);
-    return ListedShader{false, write_vertex_shader(key).cg};
+    return ListedShader{entry.fragment, write_shader(entry.fragment, s_keys.data() + entry.offset, entry.size)};
 }
 
 uint32_t listed_shaders() noexcept {
@@ -149,7 +116,7 @@ void save_shader_list() {
     }
     if (!s_ownListUsable) {
         s_ownListUsable = true;
-        const Header header;
+        const ListHeader header;
         sceIoWrite(file, &header, sizeof header);
     }
     sceIoWrite(file, unsaved.data(), SceSize(unsaved.size()));
