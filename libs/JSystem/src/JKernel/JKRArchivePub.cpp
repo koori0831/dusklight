@@ -20,7 +20,7 @@ void* JKRArchive::fetchWithButtons(SDIFileEntry* fileEntry) {
         const char* const name = mStringTable + fileEntry->getNameOffset();
         vita::draw_button(name, static_cast<u8*>(resource));
         if (strstr(name, ".blo") != NULL) {
-            vita::place_highlights(static_cast<u8*>(resource));
+            vita::fit_layout(static_cast<u8*>(resource));
         }
     }
     return resource;

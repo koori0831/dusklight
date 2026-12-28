@@ -514,7 +514,7 @@ bool dPaneClass_setPriority(void** i_data, JKRHeap* p_heap, J2DScreen* p_screen,
 
     if (len != 0) {
 #if TARGET_VITA
-        vita::place_highlights(static_cast<u8*>(*i_data));
+        vita::fit_layout(static_cast<u8*>(*i_data));
 #endif
         JSUMemoryInputStream stream(*i_data, len);
         return p_screen->setPriority(&stream, param_4, p_archive);

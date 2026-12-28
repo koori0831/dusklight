@@ -5,6 +5,7 @@
 //     <second> stick <x> <y>          main stick, -72 to 72
 //     <second> camera <x> <y>         right stick, -59 to 59
 //     <second> hold <buttons>         hexadecimal PAD_BUTTON_ bits, 0 lets go
+//     <second> items <x> <y>          these item numbers (hexadecimal) on the buttons X and Y
 //     <second> slow <step> <picture>  makes the console slower by these milliseconds
 //     <second> hurry <on>             1 plays as fast as the console can, 0 at the normal speed
 //
@@ -25,7 +26,7 @@
 namespace {
 
 struct Stop {
-    enum class Kind { Warp, Stick, Camera, Hold, Slow, Hurry } kind;
+    enum class Kind { Warp, Stick, Camera, Hold, Items, Slow, Hurry } kind;
     int tick;
     std::string stage;
     int x = 0, y = 0, layer = -1;
@@ -42,6 +43,14 @@ unsigned s_buttons = 0;
 void warp(const Stop& stop) {
     DuskLog.info("Tour: {} point {} room {} layer {}", stop.stage, stop.x, stop.y, stop.layer);
     dComIfGp_setNextStage(stop.stage.c_str(), static_cast<s16>(stop.x), static_cast<s8>(stop.y), static_cast<s8>(stop.layer));
+}
+
+void carry(const Stop& stop) {
+    dComIfGs_setItem(SLOT_0, static_cast<u8>(stop.x));
+    dComIfGs_setItem(SLOT_1, static_cast<u8>(stop.y));
+    dComIfGs_setSelectItemIndex(SELECT_ITEM_X, SLOT_0);
+    dComIfGs_setSelectItemIndex(SELECT_ITEM_Y, SLOT_1);
+    dComIfGs_setArrowNum(30);
 }
 
 }  // namespace
@@ -65,6 +74,8 @@ void vita::tour::load() {
             stop.kind = Stop::Kind::Camera;
         } else if (std::sscanf(line, "%f hold %x", &second, reinterpret_cast<unsigned*>(&stop.x)) == 2) {
             stop.kind = Stop::Kind::Hold;
+        } else if (std::sscanf(line, "%f items %x %x", &second, reinterpret_cast<unsigned*>(&stop.x), reinterpret_cast<unsigned*>(&stop.y)) == 3) {
+            stop.kind = Stop::Kind::Items;
         } else if (std::sscanf(line, "%f slow %d %d", &second, &stop.x, &stop.y) == 3) {
             stop.kind = Stop::Kind::Slow;
         } else if (std::sscanf(line, "%f hurry %d", &second, &stop.x) == 2) {
@@ -87,6 +98,7 @@ void vita::tour::step() {
         case Stop::Kind::Stick: s_stickX = stop.x; s_stickY = stop.y; break;
         case Stop::Kind::Camera: s_cameraX = stop.x; s_cameraY = stop.y; break;
         case Stop::Kind::Hold: s_buttons = static_cast<unsigned>(stop.x); break;
+        case Stop::Kind::Items: carry(stop); break;
         case Stop::Kind::Slow: vita::pace::slow_down(stop.x * 1000, stop.y * 1000); break;
         case Stop::Kind::Hurry: vita::pace::hurry(stop.x != 0); break;
         }

@@ -230,7 +230,23 @@ public:
         set(0x40, byMiddle ? middle.y : middle.y - height / 2);
     }
 
+    /** For a box with words that ends at its right edge, eight units from the middle of the parent: around that middle. */
+    void center_words() {
+        uint8_t& binding = m_data[0x48 + 0x0E];
+        if (binding == BindRight) {
+            binding = BindCenter;
+            set(0x3C, get(0x3C) - 8 + width() / 2);
+        }
+    }
+
+    void move(Point place) {
+        set(0x3C, place.x);
+        set(0x40, place.y);
+    }
+
 private:
+    static constexpr uint8_t BindCenter = 0, BindRight = 1;
+
     float get(uint32_t offset) const { return std::bit_cast<float>(number(m_data + offset, 4)); }
     void set(uint32_t offset, float value) {
         const uint32_t bits = std::bit_cast<uint32_t>(value);
@@ -274,9 +290,25 @@ uint32_t palette_index(Shade s) {
     return 7 + level(s.light, 8);
 }
 
+/**
+ * Where the buttons are on the display while the game is played: as on the console, around a middle that is left
+ * of A. What A does is written below it, since Y is on its other side now. The words of the others are left of
+ * their buttons, and so are the pictures of X and Y.
+ */
+struct Place {
+    uint64_t pane;
+    Point place;
+};
+constexpr uint64_t Buttons = tag("cont_n");
+constexpr Place Places[] = {
+    {tag("uzu_n"), {-65, -35}},   {tag("bbtn_n"), {-25, 41}},    {tag("ybtn_n"), {-52, 10}},   {tag("xbtn_n"), {-24, -21}},
+    {tag("item_y_n"), {-98, 6}},  {tag("item_x_n"), {-67, -24}}, {tag("item_b_n"), {-46, 35}}, {tag("a_text_n"), {22, 38}},
+    {tag("y_text_n"), {-71, 10}}, {tag("x_text_n"), {-63, -21}}, {tag("b_text_n"), {-33, 33}},
+};
+
 }  // namespace
 
-void place_highlights(uint8_t* layout) noexcept {
+void fit_layout(uint8_t* layout) noexcept {
     if (std::memcmp(layout, "SCRNblo2", 8) != 0) {
         return;
     }
@@ -298,6 +330,20 @@ void place_highlights(uint8_t* layout) noexcept {
             break;
         }
         block += size;
+    }
+    for (Pane& pane : panes) {
+        const auto parent = std::find_if(panes.begin(), panes.end(), [&](const Pane& each) { return each.data() == pane.parent(); });
+        const auto* const found = std::find_if(std::begin(Places), std::end(Places), [&](const Place& each) { return each.pane == pane.name(); });
+        if (parent != panes.end() && parent->name() == Buttons && found != std::end(Places)) {
+            pane.move(found->place);
+            if (pane.name() == tag("a_text_n")) {
+                for (Pane& words : panes) {
+                    if (words.parent() == pane.data()) {
+                        words.center_words();
+                    }
+                }
+            }
+        }
     }
     for (Pane& light : panes) {
         for (const Highlight& highlight : Highlights) {
