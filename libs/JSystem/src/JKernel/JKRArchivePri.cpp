@@ -357,6 +357,19 @@ bool JKRArchive::getOverlayPath(SDIFileEntry* entry, std::string& path) const {
         return false;
     }
 
+#if TARGET_VITA
+    // To look for the path of each resource takes longer than to load most of them. Few archives have any overlays.
+    const u64 generation = sArcOverlayGeneration.load(std::memory_order_acquire);
+    if (mOverlayFolderGeneration != generation) {
+        const std::string folder = mArcOverlaysPath.substr(0, mArcOverlaysPath.size() - 1);
+        mHasOverlayFolder = DVDConvertPathToEntrynum(folder.c_str()) >= 0;
+        mOverlayFolderGeneration = generation;
+    }
+    if (!mHasOverlayFolder) {
+        return false;
+    }
+#endif
+
     if (mIdxToPathMap.empty()) {
         buildIndexToPathMap(0, std::string{&mStringTable[mNodes[0].name_offset]} + "/");
     }

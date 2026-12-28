@@ -87,6 +87,14 @@ BOOL JKRAramPiece::sync(JKRAMCommand* command, int is_non_blocking) {
 
 BOOL JKRAramPiece::orderSync(int direction, uintptr_t source, uintptr_t destination, u32 length,
                              JKRAramBlock* block) {
+#if TARGET_VITA
+    // The ARAM is normal memory here, so there is no transfer to wait for. To ask the other thread for a copy takes
+    // much longer than the copy, and compressed files come in pieces of a kilobyte.
+    ARQRequest request;
+    ARQPostRequest(&request, 0, direction, 0, source, destination, length, NULL);
+    return TRUE;
+#endif
+
     lock();
 
     JKRAMCommand* command =

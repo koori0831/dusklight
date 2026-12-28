@@ -1,11 +1,13 @@
 #include <vita/button_art.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
 #include <iterator>
+#include <mutex>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -389,10 +391,29 @@ void set_size(uint8_t* image, uint16_t width, uint16_t height) {
     image[5] = uint8_t(height);
 }
 
+/** How many texels a block of 32 bytes has. */
+struct BlockShape {
+    uint32_t width, height;
+};
+
+BlockShape block_shape(uint32_t format) {
+    return {format == FormatIA8 ? 4u : 8u, format == FormatI4 || format == FormatC4 ? 8u : 4u};
+}
+
+uint32_t texel_bytes(uint32_t format, uint32_t width, uint32_t height) {
+    const auto [blockWidth, blockHeight] = block_shape(format);
+    return (width + blockWidth - 1) / blockWidth * ((height + blockHeight - 1) / blockHeight) * 32;
+}
+
+/** What draw() made of a button. */
+struct DrawnArt {
+    uint32_t format = 0, width = 0, height = 0;
+    std::vector<uint8_t> texels;
+};
+
 void draw(const Art& art, uint8_t* texels, uint32_t format, uint32_t width, uint32_t height) {
-    // Blocks of 32 bytes
     const bool half = format == FormatI4 || format == FormatC4;
-    const uint32_t blockWidth = format == FormatIA8 ? 4 : 8, blockHeight = half ? 8 : 4;
+    const auto [blockWidth, blockHeight] = block_shape(format);
     const uint32_t across = (width + blockWidth - 1) / blockWidth;
     for (uint32_t y = 0; y < (height + blockHeight - 1) / blockHeight * blockHeight; y++) {
         for (uint32_t x = 0; x < across * blockWidth; x++) {
@@ -722,7 +743,16 @@ bool draw_button(const char* name, uint8_t* image) noexcept {
     } else if (format != FormatI4 && format != FormatI8 && format != FormatIA4 && format != FormatIA8) {
         return false;
     }
-    draw(*art, texels, format, width, height);
+    // The game loads the same pictures again for every hint, and to draw them took half of the time of that.
+    static std::array<DrawnArt, std::size(Arts)> s_drawn;
+    static std::mutex s_mutex;
+    const std::lock_guard lock(s_mutex);
+    DrawnArt& drawn = s_drawn[art - Arts];
+    if (drawn.format != format || drawn.width != width || drawn.height != height || drawn.texels.empty()) {
+        drawn = {format, width, height, std::vector<uint8_t>(texel_bytes(format, width, height))};
+        draw(*art, drawn.texels.data(), format, width, height);
+    }
+    std::memcpy(texels, drawn.texels.data(), drawn.texels.size());
     return true;
 }
 
