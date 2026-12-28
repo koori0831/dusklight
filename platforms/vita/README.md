@@ -16,7 +16,9 @@ A native PS Vita version of Dusklight, in two parts that will grow together:
 | `tools/scenepack` | PC tool: one room of the disc to a scene pack |
 | `tools/packview` | PC check: draws a scene pack with OpenGL |
 | `tools/framereplay` | PC check: draws a frame that the game captured |
-| `tools/make_package.py` | Puts your disc image and mods into the package |
+| `tools/make_package.py` | Puts your disc image, mods and compiled shaders into the package |
+| `tools/shader_baker.py`, `tools/console_compiler.py` | For it: run the shader compiler of your console on a PC |
+| `tools/shadertext` | For the build: the texts of the shaders that a shader list names |
 | `tools/profile.py` | Lists the functions that took the time of the game |
 | `sceneviewer` | Vita app: draws scene packs and measures |
 | `game/gx` | The game's renderer |
@@ -38,18 +40,31 @@ Then put your own disc image into the package, and mods if you like:
     platforms/vita/tools/make_package.py dusklight_vita.vpk game.iso my_dusklight.vpk --mod korean.dusk
 
 Without arguments, for example after a double click on Windows, the tool opens a window that asks for the files.
-It needs Python 3 and nothing else. The new package holds the game: keep it to yourself. Or install `dusklight_vita.vpk` as it is, and copy the disc
+The new package holds the game: keep it to yourself. Or install `dusklight_vita.vpk` as it is, and copy the disc
 image (`.iso`) to `ux0:data/dusklight_vita` and mods to the folder `mods` there.
-
-The console needs `ur0:data/libshacccg.suprx`, its own shader compiler. New shaders compile in the background:
-what needs one appears a moment later the first time. They are kept in `ux0:data/dusklight_vita/gxp`, and
-those in the folder `gxp` of the package come first. `shaders.list` next to it names the shaders that the game
-ever needed. A package can bring such a list (`-DVITA_SHADER_LIST=...`): the console then compiles those
-before the game asks for them. `make_package.py --console-data` takes both from a copy of the data folder.
 
 Circle is A, Cross B, Triangle X, Square Y, SELECT Z, and START, L, R and the pad are what they were. The left
 stick is the control stick, the right one the C stick. The game shows these in place of those of the GameCube
 (`game/system/button_art.cpp`).
+
+### Shaders
+
+`make_package.py` also compiles the shaders of the game, so that the console does not have to while you play. It
+does so with the shader compiler of your own console, and stops if that is missing: copy `ur0:data/libshacccg.suprx`,
+for example with VitaShell, to the folder of `make_package.py`, or choose it in the window (`--shader-compiler`).
+Never pass it on, and keep it out of this repository.
+
+The compiler is a program for the ARM processor of the Vita. It runs in the emulator Unicorn, which the window
+offers to install, or `pip install unicorn==2.1.1` does. Later versions work too, but are about five times slower.
+The results are the same, byte for byte, as when the console compiles. All 930 shaders took half a minute on four
+cores. They stay in the folder `compiled_shaders` next to the new package, so only new ones take time again.
+
+What to compile comes from `shaders.list`, in which the game notes on the console what shaders it ever needed. Build
+with such a list (`-DVITA_SHADER_LIST=...`), and the package also has the texts of these shaders for the tool.
+
+A shader that is not in the package compiles on the console, in the background: what needs one appears a moment
+later the first time. That needs `ur0:data/libshacccg.suprx` there, too. The results are kept in
+`ux0:data/dusklight_vita/gxp`. `make_package.py --console-data` takes them from a copy of the data folder.
 
 ### Mods
 

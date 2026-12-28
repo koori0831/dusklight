@@ -275,7 +275,7 @@ int shader_thread(SceSize, void*) {
             continue;
         }
         save_shader_list();
-        listed = listed && start_compiler() && prepare_listed();
+        listed = listed && prepare_listed();
         if (!listed) {
             sceKernelWaitSema(s_wake, 1, nullptr);
         }
