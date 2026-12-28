@@ -6,6 +6,7 @@
 //     <second> camera <x> <y>         right stick, -59 to 59
 //     <second> hold <buttons>         hexadecimal PAD_BUTTON_ bits, 0 lets go
 //     <second> items <x> <y>          these item numbers (hexadecimal) on the buttons X and Y
+//     <second> wolf <on>              1 makes a wolf of Link at the next warp, with Midna on its back
 //     <second> slow <step> <picture>  makes the console slower by these milliseconds
 //     <second> hurry <on>             1 plays as fast as the console can, 0 at the normal speed
 //
@@ -26,7 +27,7 @@
 namespace {
 
 struct Stop {
-    enum class Kind { Warp, Stick, Camera, Hold, Items, Slow, Hurry } kind;
+    enum class Kind { Warp, Stick, Camera, Hold, Items, Wolf, Slow, Hurry } kind;
     int tick;
     std::string stage;
     int x = 0, y = 0, layer = -1;
@@ -53,6 +54,16 @@ void carry(const Stop& stop) {
     dComIfGs_setArrowNum(30);
 }
 
+void transform(bool wolf) {
+    dComIfGs_setTransformStatus(wolf ? 1 : 0);
+    if (wolf) {
+        dComIfGs_onEventBit(dSv_event_flag_c::M_009);  // she got on its back in the prison
+        dComIfGs_onEventBit(dSv_event_flag_c::M_011);  // no chains
+        dComIfGs_onEventBit(dSv_event_flag_c::M_067);  // she rides
+        dComIfGs_onEventBit(dSv_event_flag_c::M_077);  // the crystal, without which the form depends on the story
+    }
+}
+
 }  // namespace
 
 void vita::tour::load() {
@@ -76,6 +87,8 @@ void vita::tour::load() {
             stop.kind = Stop::Kind::Hold;
         } else if (std::sscanf(line, "%f items %x %x", &second, reinterpret_cast<unsigned*>(&stop.x), reinterpret_cast<unsigned*>(&stop.y)) == 3) {
             stop.kind = Stop::Kind::Items;
+        } else if (std::sscanf(line, "%f wolf %d", &second, &stop.x) == 2) {
+            stop.kind = Stop::Kind::Wolf;
         } else if (std::sscanf(line, "%f slow %d %d", &second, &stop.x, &stop.y) == 3) {
             stop.kind = Stop::Kind::Slow;
         } else if (std::sscanf(line, "%f hurry %d", &second, &stop.x) == 2) {
@@ -99,6 +112,7 @@ void vita::tour::step() {
         case Stop::Kind::Camera: s_cameraX = stop.x; s_cameraY = stop.y; break;
         case Stop::Kind::Hold: s_buttons = static_cast<unsigned>(stop.x); break;
         case Stop::Kind::Items: carry(stop); break;
+        case Stop::Kind::Wolf: transform(stop.x != 0); break;
         case Stop::Kind::Slow: vita::pace::slow_down(stop.x * 1000, stop.y * 1000); break;
         case Stop::Kind::Hurry: vita::pace::hurry(stop.x != 0); break;
         }

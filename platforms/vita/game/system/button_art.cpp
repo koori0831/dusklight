@@ -16,6 +16,7 @@ enum class Symbol : uint8_t { None, Cross, Square, Circle, Triangle, Select, Lef
 
 enum class Look : uint8_t {
     Bright,    // only the symbol, which is white. It lies over a texture with the button
+    Turned,    // the same for a word: turned to the right, since the texture is higher than wide. The layout turns it back
     Button,    // only the button, white with a dark edge
     Dark,      // a white button with a dark symbol
     Inverted,  // a black button with a white symbol
@@ -44,8 +45,8 @@ constexpr Art Arts[] = {
     {"tt_zelda_button_y_text.bti", Symbol::Square, Look::Bright},
     {"tt_zelda_button_y_base.bti", Symbol::Square, Look::Button, 204},
     {"tt_zelda_button_y.bti", Symbol::Square, Look::Dark, 204},
-    {"im_zelda_button_z_text.bti", Symbol::Select, Look::Empty},
-    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Dark},
+    {"im_zelda_button_z_text.bti", Symbol::Select, Look::Turned},
+    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Button},
     {"im_z_button_02.bti", Symbol::Select, Look::Empty},
     {"tt_ia4_3d_btn.bti", Symbol::LeftStick, Look::Stick},
     {"tt_title3dstickanim_00.bti", Symbol::LeftStick, Look::Stick},
@@ -143,6 +144,9 @@ struct Shade {
     float light, alpha;
 };
 
+/** How much of the button a turned word covers with its texture: this part of the length, and of the width half of it. */
+constexpr float TurnedLength = 40.0f / 48;
+
 Shade shade(const Art& art, Point p, float width, float height) {
     const float radius = std::min(width, height) / 2;
     if (art.look == Look::Empty) {
@@ -150,6 +154,10 @@ Shade shade(const Art& art, Point p, float width, float height) {
     }
     if (art.look == Look::Bright) {
         return {1, cover(to_symbol(art.symbol, p, radius - 0.5f, std::max(radius * 0.27f, 2.0f)))};
+    }
+    if (art.look == Look::Turned) {
+        const float half = height / 2 / TurnedLength;
+        return {1, cover(to_symbol(art.symbol, {p.y, -p.x}, half * 0.72f, half * 0.12f))};
     }
     const float edge = std::max(radius * 0.1f, 1.2f);
     if (art.look == Look::Stick || art.look == Look::Tilted) {
@@ -221,11 +229,11 @@ public:
         return {get(0x3C) + half.x * c - half.y * s, get(0x40) + half.x * s + half.y * c};
     }
 
-    void place(Point middle, float width, float height) {
+    void place(Point middle, float width, float height, float angle = 0) {
         const bool byMiddle = m_data[0x0D] % 3 == 1;
         set(0x20, width);
         set(0x24, height);
-        set(0x38, 0);
+        set(0x38, angle);
         set(0x3C, byMiddle ? middle.x : middle.x - width / 2);
         set(0x40, byMiddle ? middle.y : middle.y - height / 2);
     }
@@ -259,14 +267,17 @@ private:
     const uint8_t* m_parent;
 };
 
-/** The light on a button, which is a pane of its own and fits the shape that the button had. */
-struct Highlight {
-    uint64_t light, button;
-    bool word;
+/** What lies on a button as a pane of its own, and fits the shape that the button had: its light, and the word SEL. */
+struct Overlay {
+    enum class Kind { RoundLight, LongLight, Word } kind;
+    uint64_t pane, button;
 };
-constexpr Highlight Highlights[] = {
-    {tag("x_btn_l"), tag("x_btn"), false}, {tag("x_btn_l"), tag("xbtn"), false}, {tag("y_btn_l"), tag("y_btn"), false},
-    {tag("y_btn_l"), tag("ybtn"), false},  {tag("z_btnl"), tag("zbtn"), true},   {tag("z_btn_l"), tag("z_btn"), true},
+constexpr Overlay Overlays[] = {
+    {Overlay::Kind::RoundLight, tag("x_btn_l"), tag("x_btn")}, {Overlay::Kind::RoundLight, tag("x_btn_l"), tag("xbtn")},
+    {Overlay::Kind::RoundLight, tag("y_btn_l"), tag("y_btn")}, {Overlay::Kind::RoundLight, tag("y_btn_l"), tag("ybtn")},
+    {Overlay::Kind::LongLight, tag("z_btnl"), tag("zbtn")},    {Overlay::Kind::LongLight, tag("z_btn_l"), tag("z_btn")},
+    {Overlay::Kind::LongLight, tag("g_zbtn_l"), tag("g_zbtn")}, {Overlay::Kind::Word, tag("z_btn_t"), tag("zbtn")},
+    {Overlay::Kind::Word, tag("g_zbtn_t"), tag("g_zbtn")},
 };
 
 uint32_t level(float value, uint32_t most) {
@@ -293,7 +304,7 @@ uint32_t palette_index(Shade s) {
 /**
  * Where the buttons are on the display while the game is played: as on the console, around a middle that is left
  * of A. What A does is written below it, since Y is on its other side now. The words of the others are left of
- * their buttons, and so are the pictures of X and Y.
+ * their buttons, and so are the pictures of X and Y. SELECT is below Midna, who would hide a part of it.
  */
 struct Place {
     uint64_t pane;
@@ -303,7 +314,7 @@ constexpr uint64_t Buttons = tag("cont_n");
 constexpr Place Places[] = {
     {tag("uzu_n"), {-65, -35}},   {tag("bbtn_n"), {-25, 41}},    {tag("ybtn_n"), {-52, 10}},   {tag("xbtn_n"), {-24, -21}},
     {tag("item_y_n"), {-98, 6}},  {tag("item_x_n"), {-67, -24}}, {tag("item_b_n"), {-46, 35}}, {tag("a_text_n"), {22, 38}},
-    {tag("y_text_n"), {-71, 10}}, {tag("x_text_n"), {-63, -21}}, {tag("b_text_n"), {-33, 33}},
+    {tag("y_text_n"), {-73, 10}}, {tag("x_text_n"), {-65, -21}}, {tag("b_text_n"), {-39, 33}}, {tag("zbtn_n"), {59, -27}},
 };
 
 }  // namespace
@@ -345,22 +356,28 @@ void fit_layout(uint8_t* layout) noexcept {
             }
         }
     }
-    for (Pane& light : panes) {
-        for (const Highlight& highlight : Highlights) {
-            if (light.name() != highlight.light) {
+    for (Pane& pane : panes) {
+        for (const Overlay& overlay : Overlays) {
+            if (pane.name() != overlay.pane) {
                 continue;
             }
             for (const Pane& button : panes) {
-                const bool inside = light.parent() == button.data();
-                if (button.name() != highlight.button || (!inside && light.parent() != button.parent())) {
+                const bool inside = pane.parent() == button.data();
+                if (button.name() != overlay.button || (!inside && pane.parent() != button.parent())) {
                     continue;
                 }
                 const Point middle = button.middle(inside);
                 const float across = std::min(button.width(), button.height());
-                if (highlight.word) {
-                    light.place({middle.x, middle.y - across * 0.04f}, across * 0.86f, across * 0.4f);
-                } else {
-                    light.place({middle.x, middle.y - across * 0.04f}, across * 0.85f, across * 0.85f);
+                switch (overlay.kind) {
+                case Overlay::Kind::RoundLight:
+                    pane.place({middle.x, middle.y - across * 0.04f}, across * 0.85f, across * 0.85f);
+                    break;
+                case Overlay::Kind::LongLight:
+                    pane.place({middle.x, middle.y - across * 0.04f}, across * 0.86f, across * 0.4f);
+                    break;
+                case Overlay::Kind::Word:
+                    pane.place(middle, across / 2, across * TurnedLength, 90);
+                    break;
                 }
             }
         }
