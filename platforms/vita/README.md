@@ -47,8 +47,9 @@ those in the folder `gxp` of the package come first. `shaders.list` next to it n
 ever needed. A package can bring such a list (`-DVITA_SHADER_LIST=...`): the console then compiles those
 before the game asks for them. `make_package.py --console-data` takes both from a copy of the data folder.
 
-Cross is A, Square B, Circle X, Triangle Y, SELECT Z, and START, L and R are what they were. The game shows
-these buttons in place of those of the GameCube (`game/system/button_art.cpp`).
+Circle is A, Cross B, Triangle X, Square Y, SELECT Z, and START, L, R and the pad are what they were. The left
+stick is the control stick, the right one the C stick. The game shows these in place of those of the GameCube
+(`game/system/button_art.cpp`).
 
 ### Mods
 

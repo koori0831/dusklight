@@ -17,7 +17,11 @@ void* JKRArchive::fetchWithButtons(SDIFileEntry* fileEntry) {
     void* resource = fetchResource(fileEntry, NULL);
     // What a mod brings is not at JKAR_DATA, so it stays as it is.
     if (isNew && resource != NULL && resource == JKAR_DATA(fileEntry)) {
-        vita::draw_button(mStringTable + fileEntry->getNameOffset(), static_cast<u8*>(resource));
+        const char* const name = mStringTable + fileEntry->getNameOffset();
+        vita::draw_button(name, static_cast<u8*>(resource));
+        if (strstr(name, ".blo") != NULL) {
+            vita::place_highlights(static_cast<u8*>(resource));
+        }
     }
     return resource;
 }

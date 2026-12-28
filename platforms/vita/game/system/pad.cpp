@@ -19,10 +19,11 @@ struct Mapping {
     uint16_t pad;
 };
 
-// By position: the GameCube has B left of A, X right of it and Y above it.
+// A confirms with the circle and B is next to it, as in the games of the console in Japan. X and Y are where the
+// Wii U has them.
 constexpr Mapping ButtonMap[] = {
-    {SCE_CTRL_CROSS, PAD_BUTTON_A},       {SCE_CTRL_SQUARE, PAD_BUTTON_B}, {SCE_CTRL_CIRCLE, PAD_BUTTON_X},
-    {SCE_CTRL_TRIANGLE, PAD_BUTTON_Y},    {SCE_CTRL_START, PAD_BUTTON_START}, {SCE_CTRL_SELECT, PAD_TRIGGER_Z},
+    {SCE_CTRL_CIRCLE, PAD_BUTTON_A},      {SCE_CTRL_CROSS, PAD_BUTTON_B},   {SCE_CTRL_TRIANGLE, PAD_BUTTON_X},
+    {SCE_CTRL_SQUARE, PAD_BUTTON_Y},      {SCE_CTRL_START, PAD_BUTTON_START}, {SCE_CTRL_SELECT, PAD_TRIGGER_Z},
     {SCE_CTRL_LTRIGGER, PAD_TRIGGER_L},   {SCE_CTRL_RTRIGGER, PAD_TRIGGER_R}, {SCE_CTRL_UP, PAD_BUTTON_UP},
     {SCE_CTRL_DOWN, PAD_BUTTON_DOWN},     {SCE_CTRL_LEFT, PAD_BUTTON_LEFT}, {SCE_CTRL_RIGHT, PAD_BUTTON_RIGHT},
 };

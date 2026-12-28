@@ -12,6 +12,9 @@
 #include "d/d_pane_class.h"
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_graphic.h"
+#if TARGET_VITA
+#include <vita/button_art.hpp>
+#endif
 
 #if TARGET_PC
 #include "dusk/interp/lerp.h"
@@ -510,6 +513,9 @@ bool dPaneClass_setPriority(void** i_data, JKRHeap* p_heap, J2DScreen* p_screen,
     u32 len = p_archive->readResource(*i_data, size, resName);
 
     if (len != 0) {
+#if TARGET_VITA
+        vita::place_highlights(static_cast<u8*>(*i_data));
+#endif
         JSUMemoryInputStream stream(*i_data, len);
         return p_screen->setPriority(&stream, param_4, p_archive);
     }
