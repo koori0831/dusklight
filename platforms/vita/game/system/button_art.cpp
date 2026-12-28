@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <span>
 #include <vector>
 
 namespace vita {
@@ -16,7 +17,6 @@ enum class Symbol : uint8_t { None, Cross, Square, Circle, Triangle, Select, Lef
 
 enum class Look : uint8_t {
     Bright,    // only the symbol, which is white. It lies over a texture with the button
-    Turned,    // the same for a word: turned to the right, since the texture is higher than wide. The layout turns it back
     Button,    // only the button, white with a dark edge
     Dark,      // a white button with a dark symbol
     Inverted,  // a black button with a white symbol
@@ -31,7 +31,12 @@ struct Art {
     Symbol symbol;
     Look look;
     uint8_t white = 255;  // how bright the button is
+    // Another shape for the texture, with no more texels than it has on the disc
+    uint16_t width = 0, height = 0;
 };
+
+// SELECT is much wider than Z. These are the texels of the button and of the word on it.
+constexpr uint16_t SelectWidth = 72, SelectHeight = 32, WordWidth = 56, WordHeight = 16;
 
 constexpr Art Arts[] = {
     // The display while the game is played, and menus
@@ -45,21 +50,19 @@ constexpr Art Arts[] = {
     {"tt_zelda_button_y_text.bti", Symbol::Square, Look::Bright},
     {"tt_zelda_button_y_base.bti", Symbol::Square, Look::Button, 204},
     {"tt_zelda_button_y.bti", Symbol::Square, Look::Dark, 204},
-    {"im_zelda_button_z_text.bti", Symbol::Select, Look::Turned},
-    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Button},
-    {"im_z_button_02.bti", Symbol::Select, Look::Empty},
+    {"im_zelda_button_z_text.bti", Symbol::Select, Look::Bright, 255, WordWidth, WordHeight},
+    {"im_zelda_button_z_base.bti", Symbol::Select, Look::Button, 255, SelectWidth, SelectHeight},
+    {"im_z_button_02.bti", Symbol::None, Look::Empty},
     {"tt_ia4_3d_btn.bti", Symbol::LeftStick, Look::Stick},
     {"tt_title3dstickanim_00.bti", Symbol::LeftStick, Look::Stick},
     {"c_stick_anim_otah.10.bti", Symbol::RightStick, Look::Stick},
-    // Between the letters of a message
+    // Between the letters of a message, where select_icon() is the Z button
     {"font_00.bti", Symbol::Circle, Look::Dark},
     {"font_01.bti", Symbol::Cross, Look::Dark},
     {"font_02.bti", Symbol::Triangle, Look::Dark},
     {"font_03.bti", Symbol::Square, Look::Dark},
-    {"font_06.bti", Symbol::Select, Look::Dark},
     {"font_12.bti", Symbol::Circle, Look::Star},
     {"font_24.bti", Symbol::Cross, Look::Dark},
-    {"font_37.bti", Symbol::Select, Look::Dark},
     {"font_07_01.bti", Symbol::LeftStick, Look::Stick},
     {"font_07_02.bti", Symbol::LeftStick, Look::Tilted},
     {"font_09.bti", Symbol::RightStick, Look::Stick},
@@ -96,7 +99,16 @@ float to_round_box(Point p, float halfWidth, float halfHeight, float corner) {
     return std::hypot(std::max(x, 0.0f), std::max(y, 0.0f)) + std::min(std::max(x, y), 0.0f) - corner;
 }
 
-/** A symbol that fills a circle of the radius, or a word of three letters that is as wide. */
+/** SELECT around the origin. A letter is two units high and one wide, and as far from the next one as a line is thick. */
+float to_select(Point p, float halfHeight, float line) {
+    static constexpr Point S[] = {{1, -1}, {0, -1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}}, E[] = {{1, -1}, {0, -1}, {0, 1}, {1, 1}}, Middle[] = {{0, 0}, {0.9f, 0}},
+                           L[] = {{0, -1}, {0, 1}, {1, 1}}, C[] = {{1, -1}, {0, -1}, {0, 1}, {1, 1}}, Top[] = {{0, -1}, {1, -1}}, Stem[] = {{0.5f, -1}, {0.5f, 1}};
+    const float unit = halfHeight - line / 2, step = unit + 2 * line;
+    const auto letter = [&](const auto& points, float place) { return to_lines(p, points, unit, {(place - 2.5f) * step - unit / 2, 0}); };
+    return std::min({letter(S, 0), letter(E, 1), letter(Middle, 1), letter(L, 2), letter(E, 3), letter(Middle, 3), letter(C, 4), letter(Top, 5), letter(Stem, 5)}) - line / 2;
+}
+
+/** A symbol that fills a circle of the radius. */
 float to_symbol(Symbol symbol, Point p, float radius, float line) {
     const float reach = radius - line / 2;
     switch (symbol) {
@@ -113,14 +125,6 @@ float to_symbol(Symbol symbol, Point p, float radius, float line) {
     case Symbol::Triangle: {
         static constexpr Point Corners[] = {{0, -0.95f}, {0.95f, 0.7f}, {-0.95f, 0.7f}, {0, -0.95f}};
         return to_lines(p, Corners, reach) - line / 2;
-    }
-    case Symbol::Select: {
-        // S, E and L. A letter is two units high and one wide.
-        static constexpr Point S[] = {{1, -1}, {0, -1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}}, E[] = {{1, -1}, {0, -1}, {0, 1}, {1, 1}}, Middle[] = {{0, 0}, {0.9f, 0}},
-                               L[] = {{0, -1}, {0, 1}, {1, 1}};
-        const float width = (2 * reach - 2 * line * 2) / 3, step = width + 2 * line;
-        const auto letter = [&](const auto& points, float place) { return to_lines(p, points, width, {-reach + place * step, 0}); };
-        return std::min({letter(S, 0), letter(E, 1), letter(Middle, 1), letter(L, 2)}) - line / 2;
     }
     case Symbol::LeftStick: {
         static constexpr Point L[] = {{-0.55f, -0.85f}, {-0.55f, 0.85f}, {0.6f, 0.85f}};
@@ -144,20 +148,17 @@ struct Shade {
     float light, alpha;
 };
 
-/** How much of the button a turned word covers with its texture: this part of the length, and of the width half of it. */
-constexpr float TurnedLength = 40.0f / 48;
-
 Shade shade(const Art& art, Point p, float width, float height) {
     const float radius = std::min(width, height) / 2;
     if (art.look == Look::Empty) {
         return {0, 0};
     }
+    if (art.symbol == Symbol::Select) {
+        const float outside = to_round_box(p, SelectWidth / 2 - 0.5f, 11, 10), word = cover(to_select(p, 6.3f, 1.8f));
+        return art.look == Look::Bright ? Shade{1, word} : Shade{cover(outside + 1.8f) * (art.look == Look::Dark ? 1 - word : 1), cover(outside)};
+    }
     if (art.look == Look::Bright) {
         return {1, cover(to_symbol(art.symbol, p, radius - 0.5f, std::max(radius * 0.27f, 2.0f)))};
-    }
-    if (art.look == Look::Turned) {
-        const float half = height / 2 / TurnedLength;
-        return {1, cover(to_symbol(art.symbol, {p.y, -p.x}, half * 0.72f, half * 0.12f))};
     }
     const float edge = std::max(radius * 0.1f, 1.2f);
     if (art.look == Look::Stick || art.look == Look::Tilted) {
@@ -168,14 +169,10 @@ Shade shade(const Art& art, Point p, float width, float height) {
         const float letter = cover(to_symbol(art.symbol, top, radius * 0.5f, std::max(radius * 0.15f, 1.6f)));
         return {cover(outside + edge) * (1 - std::max(ring, letter)), cover(outside)};
     }
-    const bool word = art.symbol == Symbol::Select;
-    const float outside = word                     ? to_round_box(p, radius - 0.5f, radius * 0.5f, radius * 0.45f) :
-                          art.look == Look::Star ? std::hypot(p.x, p.y) - radius * (0.86f + 0.12f * std::cos(8 * std::atan2(p.y, p.x))) :
-                                                    std::hypot(p.x, p.y) - radius + 0.5f;
+    const float outside = art.look == Look::Star ? std::hypot(p.x, p.y) - radius * (0.86f + 0.12f * std::cos(8 * std::atan2(p.y, p.x))) :
+                                                   std::hypot(p.x, p.y) - radius + 0.5f;
     const float white = cover(outside + edge) * float(art.white) / 255;
-    const float symbol = art.look == Look::Button ? 0 :
-                         word                       ? cover(to_symbol(art.symbol, p, radius * 0.72f, std::max(radius * 0.1f, 1.1f))) :
-                                                      cover(to_symbol(art.symbol, p, radius * 0.62f, std::max(radius * 0.17f, 1.7f)));
+    const float symbol = art.look == Look::Button ? 0 : cover(to_symbol(art.symbol, p, radius * 0.62f, std::max(radius * 0.17f, 1.7f)));
     const float light = art.look == Look::Inverted ? symbol : white * (1 - symbol);
     return {light, cover(outside)};
 }
@@ -229,11 +226,11 @@ public:
         return {get(0x3C) + half.x * c - half.y * s, get(0x40) + half.x * s + half.y * c};
     }
 
-    void place(Point middle, float width, float height, float angle = 0) {
+    void place(Point middle, float width, float height) {
         const bool byMiddle = m_data[0x0D] % 3 == 1;
         set(0x20, width);
         set(0x24, height);
-        set(0x38, angle);
+        set(0x38, 0);
         set(0x3C, byMiddle ? middle.x : middle.x - width / 2);
         set(0x40, byMiddle ? middle.y : middle.y - height / 2);
     }
@@ -267,17 +264,29 @@ private:
     const uint8_t* m_parent;
 };
 
-/** What lies on a button as a pane of its own, and fits the shape that the button had: its light, and the word SEL. */
+/** What lies on a button as a pane of its own, and fits the shape that the button had. The sizes are parts of that of the button. */
 struct Overlay {
-    enum class Kind { RoundLight, LongLight, Word } kind;
     uint64_t pane, button;
+    float up, width, height;
 };
+constexpr Overlay round_light(const char* pane, const char* button) {
+    return {tag(pane), tag(button), 0.04f, 0.85f, 0.85f};
+}
 constexpr Overlay Overlays[] = {
-    {Overlay::Kind::RoundLight, tag("x_btn_l"), tag("x_btn")}, {Overlay::Kind::RoundLight, tag("x_btn_l"), tag("xbtn")},
-    {Overlay::Kind::RoundLight, tag("y_btn_l"), tag("y_btn")}, {Overlay::Kind::RoundLight, tag("y_btn_l"), tag("ybtn")},
-    {Overlay::Kind::LongLight, tag("z_btnl"), tag("zbtn")},    {Overlay::Kind::LongLight, tag("z_btn_l"), tag("z_btn")},
-    {Overlay::Kind::LongLight, tag("g_zbtn_l"), tag("g_zbtn")}, {Overlay::Kind::Word, tag("z_btn_t"), tag("zbtn")},
-    {Overlay::Kind::Word, tag("g_zbtn_t"), tag("g_zbtn")},
+    round_light("x_btn_l", "x_btn"), round_light("x_btn_l", "xbtn"), round_light("y_btn_l", "y_btn"), round_light("y_btn_l", "ybtn"),
+};
+
+// SELECT lies flat and is wider than Z, whose pane is a square. This is a texel, as a part of that square.
+constexpr float SelectTexel = 1 / 44.0f;
+constexpr Overlay select_light(const char* pane, const char* button) {
+    return {tag(pane), tag(button), SelectTexel, 62 * SelectTexel, 18 * SelectTexel};
+}
+constexpr Overlay select_word(const char* pane, const char* button) {
+    return {tag(pane), tag(button), 0, WordWidth * SelectTexel, WordHeight * SelectTexel};
+}
+constexpr Overlay SelectOverlays[] = {
+    select_light("z_btnl", "zbtn"), select_light("z_btn_l", "z_btn"), select_light("g_zbtn_l", "g_zbtn"),
+    select_word("z_btn_t", "zbtn"), select_word("b_text_z", "zbtn"),  select_word("g_zbtn_t", "g_zbtn"),
 };
 
 uint32_t level(float value, uint32_t most) {
@@ -301,21 +310,80 @@ uint32_t palette_index(Shade s) {
     return 7 + level(s.light, 8);
 }
 
+void set_size(uint8_t* image, uint16_t width, uint16_t height) {
+    image[2] = uint8_t(width >> 8);
+    image[3] = uint8_t(width);
+    image[4] = uint8_t(height >> 8);
+    image[5] = uint8_t(height);
+}
+
+void draw(const Art& art, uint8_t* texels, uint32_t format, uint32_t width, uint32_t height) {
+    // Blocks of 32 bytes
+    const bool half = format == FormatI4 || format == FormatC4;
+    const uint32_t blockWidth = format == FormatIA8 ? 4 : 8, blockHeight = half ? 8 : 4;
+    const uint32_t across = (width + blockWidth - 1) / blockWidth;
+    for (uint32_t y = 0; y < (height + blockHeight - 1) / blockHeight * blockHeight; y++) {
+        for (uint32_t x = 0; x < across * blockWidth; x++) {
+            Shade s{0, 0};
+            if (x < width && y < height) {
+                s = shade(art, {float(x) + 0.5f - float(width) / 2, float(y) + 0.5f - float(height) / 2}, float(width), float(height));
+            }
+            const uint32_t block = y / blockHeight * across + x / blockWidth;
+            const uint32_t place = y % blockHeight * blockWidth + x % blockWidth;
+            uint8_t& target = texels[block * 32 + (half ? place / 2 : format == FormatIA8 ? place * 2 : place)];
+            if (half) {
+                const uint32_t value = format == FormatI4 ? level(s.alpha, 15) : palette_index(s);
+                target = place % 2 == 0 ? uint8_t((target & 0x0F) | value << 4) : uint8_t((target & 0xF0) | value);
+            } else if (format == FormatIA8) {
+                target = uint8_t(level(s.alpha, 255));
+                (&target)[1] = uint8_t(level(s.light, 255));
+            } else {
+                target = format == FormatI8 ? uint8_t(level(s.alpha, 255)) : uint8_t(level(s.alpha, 15) << 4 | level(s.light, 15));
+            }
+        }
+    }
+}
+
 /**
  * Where the buttons are on the display while the game is played: as on the console, around a middle that is left
  * of A. What A does is written below it, since Y is on its other side now. The words of the others are left of
  * their buttons, and so are the pictures of X and Y. SELECT is below Midna, who would hide a part of it.
+ * Where words or a picture are next to SELECT in other layouts, there is more room for it.
  */
 struct Place {
     uint64_t pane;
     Point place;
+    uint64_t parent = tag("cont_n");
 };
-constexpr uint64_t Buttons = tag("cont_n");
 constexpr Place Places[] = {
     {tag("uzu_n"), {-65, -35}},   {tag("bbtn_n"), {-25, 41}},    {tag("ybtn_n"), {-52, 10}},   {tag("xbtn_n"), {-24, -21}},
     {tag("item_y_n"), {-98, 6}},  {tag("item_x_n"), {-67, -24}}, {tag("item_b_n"), {-46, 35}}, {tag("a_text_n"), {22, 38}},
-    {tag("y_text_n"), {-73, 10}}, {tag("x_text_n"), {-65, -21}}, {tag("b_text_n"), {-39, 33}}, {tag("zbtn_n"), {59, -27}},
+    {tag("y_text_n"), {-73, 10}}, {tag("x_text_n"), {-65, -21}}, {tag("b_text_n"), {-42, 33}}, {tag("zbtn_n"), {59, -27}},
+    {tag("midona"), {65, -8}, tag("zbtn_n")}, {tag("g_zbtn_n"), {260, 0}, tag("z_gc_n")},
 };
+
+/** Does nothing for SELECT once that has its size, so that a layout can come here twice. */
+void fit_overlays(std::span<Pane> panes, std::span<const Overlay> overlays) {
+    for (Pane& pane : panes) {
+        for (const Overlay& overlay : overlays) {
+            if (pane.name() != overlay.pane) {
+                continue;
+            }
+            for (const Pane& button : panes) {
+                const bool inside = pane.parent() == button.data();
+                if (button.name() != overlay.button || (!inside && pane.parent() != button.parent())) {
+                    continue;
+                }
+                if (overlays.data() == SelectOverlays && button.width() != button.height()) {
+                    continue;
+                }
+                const Point middle = button.middle(inside);
+                const float across = std::min(button.width(), button.height());
+                pane.place({middle.x, middle.y - across * overlay.up}, across * overlay.width, across * overlay.height);
+            }
+        }
+    }
+}
 
 }  // namespace
 
@@ -345,7 +413,7 @@ void fit_layout(uint8_t* layout) noexcept {
     for (Pane& pane : panes) {
         const auto parent = std::find_if(panes.begin(), panes.end(), [&](const Pane& each) { return each.data() == pane.parent(); });
         const auto* const found = std::find_if(std::begin(Places), std::end(Places), [&](const Place& each) { return each.pane == pane.name(); });
-        if (parent != panes.end() && parent->name() == Buttons && found != std::end(Places)) {
+        if (parent != panes.end() && found != std::end(Places) && parent->name() == found->parent) {
             pane.move(found->place);
             if (pane.name() == tag("a_text_n")) {
                 for (Pane& words : panes) {
@@ -356,30 +424,12 @@ void fit_layout(uint8_t* layout) noexcept {
             }
         }
     }
+    fit_overlays(panes, Overlays);
+    fit_overlays(panes, SelectOverlays);
     for (Pane& pane : panes) {
-        for (const Overlay& overlay : Overlays) {
-            if (pane.name() != overlay.pane) {
-                continue;
-            }
-            for (const Pane& button : panes) {
-                const bool inside = pane.parent() == button.data();
-                if (button.name() != overlay.button || (!inside && pane.parent() != button.parent())) {
-                    continue;
-                }
-                const Point middle = button.middle(inside);
-                const float across = std::min(button.width(), button.height());
-                switch (overlay.kind) {
-                case Overlay::Kind::RoundLight:
-                    pane.place({middle.x, middle.y - across * 0.04f}, across * 0.85f, across * 0.85f);
-                    break;
-                case Overlay::Kind::LongLight:
-                    pane.place({middle.x, middle.y - across * 0.04f}, across * 0.86f, across * 0.4f);
-                    break;
-                case Overlay::Kind::Word:
-                    pane.place(middle, across / 2, across * TurnedLength, 90);
-                    break;
-                }
-            }
+        const bool isSelect = std::any_of(std::begin(SelectOverlays), std::end(SelectOverlays), [&](const Overlay& each) { return each.button == pane.name(); });
+        if (isSelect && pane.width() == pane.height()) {
+            pane.place(pane.middle(false), pane.width() * SelectWidth * SelectTexel, pane.width() * SelectHeight * SelectTexel);
         }
     }
 }
@@ -389,7 +439,16 @@ bool draw_button(const char* name, uint8_t* image) noexcept {
     if (art == std::end(Arts) || image == nullptr) {
         return false;
     }
-    const uint32_t format = image[0], width = number(image + 2, 2), height = number(image + 4, 2);
+    const uint32_t format = image[0];
+    uint32_t width = number(image + 2, 2), height = number(image + 4, 2);
+    if (art->width != 0) {
+        if (format != FormatIA4 || art->width * art->height > width * height) {
+            return false;
+        }
+        width = art->width;
+        height = art->height;
+        set_size(image, art->width, art->height);
+    }
     uint8_t* const texels = image + number(image + 0x1C, 4);
     if (format == FormatC4) {
         if (image[9] != PaletteRGB5A3 || number(image + 10, 2) < 16) {
@@ -399,31 +458,22 @@ bool draw_button(const char* name, uint8_t* image) noexcept {
     } else if (format != FormatI4 && format != FormatI8 && format != FormatIA4 && format != FormatIA8) {
         return false;
     }
-    // Blocks of 32 bytes
-    const bool half = format == FormatI4 || format == FormatC4;
-    const uint32_t blockWidth = format == FormatIA8 ? 4 : 8, blockHeight = half ? 8 : 4;
-    const uint32_t across = (width + blockWidth - 1) / blockWidth;
-    for (uint32_t y = 0; y < (height + blockHeight - 1) / blockHeight * blockHeight; y++) {
-        for (uint32_t x = 0; x < across * blockWidth; x++) {
-            Shade s{0, 0};
-            if (x < width && y < height) {
-                s = shade(*art, {float(x) + 0.5f - float(width) / 2, float(y) + 0.5f - float(height) / 2}, float(width), float(height));
-            }
-            const uint32_t block = y / blockHeight * across + x / blockWidth;
-            const uint32_t place = y % blockHeight * blockWidth + x % blockWidth;
-            uint8_t& target = texels[block * 32 + (half ? place / 2 : format == FormatIA8 ? place * 2 : place)];
-            if (half) {
-                const uint32_t value = format == FormatI4 ? level(s.alpha, 15) : palette_index(s);
-                target = place % 2 == 0 ? uint8_t((target & 0x0F) | value << 4) : uint8_t((target & 0xF0) | value);
-            } else if (format == FormatIA8) {
-                target = uint8_t(level(s.alpha, 255));
-                (&target)[1] = uint8_t(level(s.light, 255));
-            } else {
-                target = format == FormatI8 ? uint8_t(level(s.alpha, 255)) : uint8_t(level(s.alpha, 15) << 4 | level(s.light, 15));
-            }
-        }
-    }
+    draw(*art, texels, format, width, height);
     return true;
+}
+
+const uint8_t* select_icon(const uint8_t* image) noexcept {
+    constexpr uint32_t Header = 32;
+    alignas(32) static uint8_t icon[Header + SelectWidth * SelectHeight];
+    if (icon[0x1F] != Header) {
+        std::memcpy(icon, image, Header);
+        icon[0] = FormatIA4;
+        set_size(icon, SelectWidth, SelectHeight);
+        icon[0x1C] = icon[0x1D] = icon[0x1E] = 0;
+        icon[0x1F] = Header;
+        draw({"", Symbol::Select, Look::Dark}, icon + Header, FormatIA4, SelectWidth, SelectHeight);
+    }
+    return icon;
 }
 
 }  // namespace vita

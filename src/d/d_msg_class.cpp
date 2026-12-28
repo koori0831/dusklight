@@ -11,6 +11,9 @@
 #include "m_Do/m_Do_graphic.h"
 #include "d/d_lib.h"
 #include "JSystem/JUtility/JUTFont.h"
+#if TARGET_VITA
+#include <vita/button_art.hpp>
+#endif
 
 #if TARGET_PC
 #include "dusk/interp/user_interface.h"
@@ -1839,6 +1842,11 @@ void jmessage_tMeasureProcessor::do_space(u32 i_tag) {
         field_0x49 = 0;
     }
 
+#if TARGET_VITA
+    if (i_tag == MSGTAG_ZBTN) {
+        var_f31 *= vita::icon_width(vita::SelectIcon);
+    }
+#endif
     pReference->addLineLength(mTotalLineCnt, var_f31, 1.0f);
     if (field_0x46 != 0) {
         pReference->addSelLength(field_0x46 - 1, var_f31);
@@ -3777,6 +3785,9 @@ void jmessage_tRenderingProcessor::do_outfont(u8 i_iconNo, u32 i_color) {
     f32 sizeY = (24.0f * field_0x44 * mTextInitScaleY);
     f32 posX = (mTextInitPosX + mTextInitScaleX * (field_0x48 - mTextInitPosX));
     f32 posY = (mTextInitPosY + mTextInitScaleY * (field_0x4c - mTextInitPosY));
+#if TARGET_VITA
+    sizeX *= vita::icon_width(i_iconNo);
+#endif
 
     u32 color;
     if (i_color == 0) {
@@ -4290,6 +4301,11 @@ bool jmessage_string_tMeasureProcessor::do_tag(u32 i_tag, void const* i_data, u3
         case MSGTAG_HEART:
         case MSGTAG_QUAVER: {
             mpReference->setCharactor(0xFFFF);
+#if TARGET_VITA
+            if (i_tag == MSGTAG_ZBTN) {
+                fontsize.mSizeX *= vita::icon_width(vita::SelectIcon);
+            }
+#endif
             f32 length = fontsize.mSizeX + var_f30;
             mpReference->addLineLength(mpReference->getLineCountNowPage(), length);
             mpReference->setOutfontLength(mpReference->getLineCountNowPage(), length);
@@ -5364,6 +5380,9 @@ void jmessage_string_tRenderingProcessor::do_outfont(u8 i_iconNo) {
 
         J2DTextBox::TFontSize fontSize;
         mpReference->getPanePtr()->getFontSize(fontSize);
+#if TARGET_VITA
+        fontSize.mSizeX *= vita::icon_width(i_iconNo);
+#endif
 
         if (mpReference->getOutFontPtr() != NULL) {
             J2DPane* pane = mpReference->getPanePtr();

@@ -6,6 +6,9 @@
 #include "d/d_msg_object.h"
 #include "d/d_msg_out_font.h"
 #include "f_op/f_op_msg_mng.h"
+#if TARGET_VITA
+#include <vita/button_art.hpp>
+#endif
 
 #if TARGET_PC
 #include "dusk/interp/user_interface.h"
@@ -99,6 +102,12 @@ void COutFont_c::createPane() {
         } else {
             img = (ResTIMG*)dComIfGp_getMain2DArchive()->getResource('TIMG', getBtiName(i));
         }
+
+#if TARGET_VITA
+        if (i == vita::SelectIcon) {
+            img = (ResTIMG*)vita::select_icon((const u8*)img);
+        }
+#endif
 
         mpPane[i] = JKR_NEW J2DPicture(img);
         switch (i) {

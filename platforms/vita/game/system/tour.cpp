@@ -7,6 +7,8 @@
 //     <second> hold <buttons>         hexadecimal PAD_BUTTON_ bits, 0 lets go
 //     <second> items <x> <y>          these item numbers (hexadecimal) on the buttons X and Y
 //     <second> wolf <on>              1 makes a wolf of Link at the next warp, with Midna on its back
+//     <second> float <message>        shows this message (hexadecimal) without a window
+//     <second> hint <action>          shows the button Z with the words of this action, 0 ends that
 //     <second> slow <step> <picture>  makes the console slower by these milliseconds
 //     <second> hurry <on>             1 plays as fast as the console can, 0 at the normal speed
 //
@@ -15,6 +17,7 @@
 #include "tour.hpp"
 
 #include "d/d_com_inf_game.h"
+#include "d/d_meter2_info.h"
 #include "dusk/logging.h"
 #include "log.hpp"
 
@@ -27,7 +30,7 @@
 namespace {
 
 struct Stop {
-    enum class Kind { Warp, Stick, Camera, Hold, Items, Wolf, Slow, Hurry } kind;
+    enum class Kind { Warp, Stick, Camera, Hold, Items, Wolf, Float, Hint, Slow, Hurry } kind;
     int tick;
     std::string stage;
     int x = 0, y = 0, layer = -1;
@@ -40,6 +43,7 @@ size_t s_next = 0;
 int s_tick = 0;
 int s_stickX = 0, s_stickY = 0, s_cameraX = 0, s_cameraY = 0;
 unsigned s_buttons = 0;
+u8 s_hint = 0;
 
 void warp(const Stop& stop) {
     DuskLog.info("Tour: {} point {} room {} layer {}", stop.stage, stop.x, stop.y, stop.layer);
@@ -89,6 +93,10 @@ void vita::tour::load() {
             stop.kind = Stop::Kind::Items;
         } else if (std::sscanf(line, "%f wolf %d", &second, &stop.x) == 2) {
             stop.kind = Stop::Kind::Wolf;
+        } else if (std::sscanf(line, "%f float %x", &second, reinterpret_cast<unsigned*>(&stop.x)) == 2) {
+            stop.kind = Stop::Kind::Float;
+        } else if (std::sscanf(line, "%f hint %d", &second, &stop.x) == 2) {
+            stop.kind = Stop::Kind::Hint;
         } else if (std::sscanf(line, "%f slow %d %d", &second, &stop.x, &stop.y) == 3) {
             stop.kind = Stop::Kind::Slow;
         } else if (std::sscanf(line, "%f hurry %d", &second, &stop.x) == 2) {
@@ -113,9 +121,14 @@ void vita::tour::step() {
         case Stop::Kind::Hold: s_buttons = static_cast<unsigned>(stop.x); break;
         case Stop::Kind::Items: carry(stop); break;
         case Stop::Kind::Wolf: transform(stop.x != 0); break;
+        case Stop::Kind::Float: dMeter2Info_setFloatingMessage(static_cast<u16>(stop.x), 5 * TicksPerSecond, false); break;
+        case Stop::Kind::Hint: s_hint = static_cast<u8>(stop.x); break;
         case Stop::Kind::Slow: vita::pace::slow_down(stop.x * 1000, stop.y * 1000); break;
         case Stop::Kind::Hurry: vita::pace::hurry(stop.x != 0); break;
         }
+    }
+    if (s_hint != 0) {
+        dComIfGp_setZStatusForce(s_hint, 1);
     }
     s_tick++;
 }
