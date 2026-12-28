@@ -44,7 +44,7 @@ The new package holds the game: keep it to yourself. Or install `dusklight_vita.
 image (`.iso`) to `ux0:data/dusklight_vita` and mods to the folder `mods` there.
 
 The installation of the whole package takes long. For a new version it is enough to copy `eboot.bin`, `shaders.list` and
-the folder `gxp` from it to `ux0:app/DUSKTP001`. That needs the first installation, though: "Refresh LiveArea" of VitaShell
+`shaders.gxp` from it to `ux0:app/DUSKTP001`. That needs the first installation, though: "Refresh LiveArea" of VitaShell
 leaves out a folder without `sce_sys/package/head.bin`, which VitaShell writes when it installs a package.
 
 Circle is A, Cross B, Triangle X, Square Y, SELECT Z, and START, L, R and the pad are what they were. The left
@@ -61,7 +61,8 @@ Never pass it on, and keep it out of this repository.
 The compiler is a program for the ARM processor of the Vita. It runs in the emulator Unicorn, which the window
 offers to install, or `pip install unicorn==2.1.1` does. Later versions work too, but are about five times slower.
 The results are the same, byte for byte, as when the console compiles. All 930 shaders took half a minute on four
-cores. They stay in the folder `compiled_shaders` next to the new package, so only new ones take time again.
+cores. They stay in the folder `compiled_shaders` next to the new package, so only new ones take time again. In the
+package they are one file, `shaders.gxp`: the console needs a seventh of a second to open one.
 
 What to compile comes from `shaders.list`, in which the game notes on the console what shaders it ever needed. Build
 with such a list (`-DVITA_SHADER_LIST=...`), and the package also has the texts of these shaders for the tool.
@@ -90,7 +91,9 @@ Display lists of static shapes become indexed meshes in GPU memory the first tim
 The bloom is a chain of small pictures of our own (`game/gx/effects.cpp`) instead of the copies and layers that the
 GameCube needed. Copies of the picture that only a late draw reads wait until that draw comes. The sky comes after the
 ground, behind it. Draws that leave the alpha of the picture alone write the known value again: the GPU leaves out what
-lies behind other things only if a draw replaces all four channels.
+lies behind other things only if a draw replaces all four channels. Mist and most other effects come with a test for an
+alpha of zero. Where blending makes such a pixel change nothing anyway, the shader does without the test, so that the GPU
+need not wait for each layer before the next.
 
 Most of what the game sends to the GPU changes nothing. `game/gx/command_reader.cpp` passes over it. A display list
 of a material that the game does not write again goes to the drawing thread once and then only as a number
@@ -112,7 +115,9 @@ with the name `every_picture` in `ux0:data/dusklight_vita` turns that off.
 `ux0:data/dusklight_vita/dusklight.log` tells what happened. Every 300 frames it adds the time of a frame on
 both cores and the GPU, what the drawing and each kind of scene took, the parts of the game that took the most, and how
 many draws, meshes and shaders there were. The drawing time is there twice: by the kind of work, and by the part of the
-picture that it was for. A file with the name `verbose` next to it adds the reports of the game itself.
+picture that it was for. When one picture takes more than 75 ms, a line tells what the game and the drawing were seen
+doing in that time (`game/system/watcher.cpp`). A file with the name `verbose` next to it adds the reports of the game
+itself. The log of the time before is kept as `dusklight_last.log`.
 
 A file `tour.txt` makes the game visit places by itself, to compare two builds at the same spots.
 `game/system/tour.cpp` describes the format. It can also make a fast console, or an emulator, slower.

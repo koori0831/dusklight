@@ -20,7 +20,7 @@ constexpr aurora::Module Log{"shaders"};
 constexpr const char* PackageList = "app0:shaders.list";
 
 struct Entry {
-    bool fragment;
+    ListedKind kind;
     uint32_t offset, size;  // in s_keys
 };
 
@@ -38,14 +38,14 @@ std::string own_list() {
     return std::string(DataFolder) + "/shaders.list";
 }
 
-bool learn(bool fragment, const void* key, uint32_t size) {
-    return s_known.insert(XXH3_64bits_withSeed(key, size, fragment)).second;
+bool learn(ListedKind kind, const void* key, uint32_t size) {
+    return s_known.insert(XXH3_64bits_withSeed(key, size, uint64_t(kind))).second;
 }
 
-void remember(bool fragment, const void* key, uint32_t size) {
+void remember(ListedKind kind, const void* key, uint32_t size) {
     const std::lock_guard lock(s_mutex);
-    if (learn(fragment, key, size)) {
-        s_unsaved.insert(s_unsaved.end(), {uint8_t(fragment), uint8_t(size), uint8_t(size >> 8)});
+    if (learn(kind, key, size)) {
+        s_unsaved.insert(s_unsaved.end(), {uint8_t(kind), uint8_t(size), uint8_t(size >> 8)});
         const auto* const bytes = static_cast<const uint8_t*>(key);
         s_unsaved.insert(s_unsaved.end(), bytes, bytes + size);
     }
@@ -62,9 +62,9 @@ bool read_list(const std::string& path) {
     const int got = sceIoRead(file, bytes.data(), SceSize(bytes.size()));
     sceIoClose(file);
     const std::lock_guard lock(s_mutex);
-    const bool usable = got == int(bytes.size()) && read_keys(bytes, [](bool fragment, const uint8_t* key, uint32_t size) {
-        if (learn(fragment, key, size)) {
-            s_entries.push_back({fragment, uint32_t(s_keys.size()), size});
+    const bool usable = got == int(bytes.size()) && read_keys(bytes, [](ListedKind kind, const uint8_t* key, uint32_t size) {
+        if (learn(kind, key, size)) {
+            s_entries.push_back({kind, uint32_t(s_keys.size()), size});
             s_keys.insert(s_keys.end(), key, key + size);
         }
     });
@@ -82,11 +82,15 @@ void read_shader_lists() {
 }
 
 void remember_shader(const VertexKey& key) noexcept {
-    remember(false, &key, sizeof key);
+    remember(ListedKind::VertexKey, &key, sizeof key);
 }
 
 void remember_shader(const FragmentKey& key) noexcept {
-    remember(true, &key, key.size());
+    remember(ListedKind::FragmentKey, &key, key.size());
+}
+
+void remember_shader(bool fragment, std::string_view text) noexcept {
+    remember(fragment ? ListedKind::FragmentText : ListedKind::VertexText, text.data(), uint32_t(text.size()));
 }
 
 std::optional<ListedShader> next_listed_shader() {
@@ -94,7 +98,7 @@ std::optional<ListedShader> next_listed_shader() {
         return std::nullopt;
     }
     const Entry entry = s_entries[s_next++];
-    return ListedShader{entry.fragment, write_shader(entry.fragment, s_keys.data() + entry.offset, entry.size)};
+    return ListedShader{is_fragment(entry.kind), write_shader(entry.kind, s_keys.data() + entry.offset, entry.size)};
 }
 
 uint32_t listed_shaders() noexcept {

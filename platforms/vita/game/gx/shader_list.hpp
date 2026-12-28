@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "shader_key.hpp"
 
@@ -18,6 +19,8 @@ void read_shader_lists();
 /** The game needs a shader. From any thread, and does not touch the memory card. */
 void remember_shader(const VertexKey& key) noexcept;
 void remember_shader(const FragmentKey& key) noexcept;
+/** One of the few that have no key. */
+void remember_shader(bool fragment, std::string_view text) noexcept;
 
 struct ListedShader {
     bool fragment;

@@ -29,6 +29,7 @@ FILE_ALIGNMENT = 32
 PIECE = 4 * 1024 * 1024
 # What the console may have put into its data folder, and is of use in a package.
 COMPILED_SHADERS, SHADER_LIST = "gxp", "shaders.list"
+SHADER_FILE = "shaders.gxp"  # all of them in the package, see game/gx/shader_cache.cpp
 SHADER_TEXTS = "shaders.cg"  # in the package without the game only: the console does not need them
 BAKED_SHADERS = "compiled_shaders"  # the folder next to the new package that keeps them for the next time
 SHADER_COMPILER = Path(__file__).with_name("libshacccg.suprx")  # unless the user names another place
@@ -119,7 +120,7 @@ def check_mod(path):
 
 
 def find_shaders(package, compiler, console_data, baked_folder, progress):
-    """The compiled shaders to put in, by their names in the package."""
+    """The compiled shaders to put in, as one file."""
     with zipfile.ZipFile(package) as source:
         if SHADER_TEXTS not in source.namelist():
             raise Problem(f"{package} does not name its shaders: it is an old one, was built without "
@@ -138,7 +139,19 @@ def find_shaders(package, compiler, console_data, baked_folder, progress):
                 if path.stem not in shaders and path.stat().st_size > 0}
         print(f"{len(more)} more that the console compiled")
         shaders.update(more)
-    return {f"{COMPILED_SHADERS}/{name}.gxp": path for name, path in shaders.items()}
+    return pack_shaders(shaders)
+
+
+def pack_shaders(shaders):
+    """One file for the shaders of all these files: the console needs long to open one."""
+    names = sorted(shaders)
+    start = 8 + 16 * len(names)
+    entries, programs = [], bytearray()
+    for name in names:
+        program = Path(shaders[name]).read_bytes()
+        entries.append(struct.pack("<QII", int(name.split(".")[0], 16), start + len(programs), len(program)))
+        programs += program + bytes(-len(program) % 16)
+    return b"DKSP" + struct.pack("<I", len(names)) + b"".join(entries) + programs
 
 
 def make_package(package, disc_path, output, mods, console_data, compiler, progress):
@@ -167,9 +180,7 @@ def make_package(package, disc_path, output, mods, console_data, compiler, progr
         for number, mod in enumerate(mods):
             # The game goes through them by name.
             out.write(mod, f"mods/{number:02}_{mod.stem}.dusk")
-        for name, shader in shaders.items():
-            if name not in written:
-                out.write(shader, name)
+        out.writestr(SHADER_FILE, shaders)
         if console_data and (console_data / SHADER_LIST).exists() and SHADER_LIST not in written:
             out.write(console_data / SHADER_LIST, SHADER_LIST)
         image = zipfile.ZipInfo("game.iso", (2006, 12, 2, 0, 0, 0))

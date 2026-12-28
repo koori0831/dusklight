@@ -25,13 +25,13 @@ int main(int argc, char** argv) {
     const std::vector<uint8_t> list((std::istreambuf_iterator<char>(in)), {});
     std::ofstream out(argv[2], std::ios::binary);
     std::unordered_set<uint64_t> known;
-    const bool usable = vita::gx::read_keys(list, [&](bool fragment, const uint8_t* key, uint32_t size) {
-        const std::string text = vita::gx::write_shader(fragment, key, size);
+    const bool usable = vita::gx::read_keys(list, [&](vita::gx::ListedKind kind, const uint8_t* key, uint32_t size) {
+        const std::string text = vita::gx::write_shader(kind, key, size);
         const uint64_t hash = XXH3_64bits(text.data(), text.size());
         if (known.insert(hash).second) {
             char name[64];
-            std::snprintf(name, sizeof name, "%016llx.%s %zu\n", static_cast<unsigned long long>(hash), fragment ? "frag" : "vert",
-                          text.size());
+            std::snprintf(name, sizeof name, "%016llx.%s %zu\n", static_cast<unsigned long long>(hash),
+                          vita::gx::is_fragment(kind) ? "frag" : "vert", text.size());
             out << name << text;
         }
     });

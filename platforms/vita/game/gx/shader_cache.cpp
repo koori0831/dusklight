@@ -9,13 +9,15 @@
 #include <psp2/shacccg.h>
 #include <shacccg_ext.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
-#include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -35,7 +37,7 @@ namespace {
 constexpr aurora::Module Log{"shaders"};
 constexpr const char* CompilerPaths[] = {"ur0:data/libshacccg.suprx", "ur0:data/external/libshacccg.suprx"};
 
-constexpr const char* PackageFolder = "app0:gxp";
+constexpr const char* PackageFile = "app0:shaders.gxp";
 
 using Code = std::vector<uint32_t>;
 
@@ -47,7 +49,7 @@ std::string program_name(uint64_t hash, bool fragment) {
     return fmt::format("{:016x}.{}", hash, fragment ? "frag" : "vert");
 }
 
-bool is_program(const Code& code) {
+bool is_program(std::span<const uint32_t> code) {
     return code.size() * 4 > 64 && sceGxmProgramCheck(reinterpret_cast<const SceGxmProgram*>(code.data())) >= 0;
 }
 
@@ -97,6 +99,7 @@ bool start_compiler() {
 }
 
 SceShaccCgSourceFile s_source{};
+std::atomic<bool> s_compiles{false};
 
 Code compile(bool fragment, std::string_view source) {
     Code code;
@@ -140,19 +143,18 @@ Code compile(bool fragment, std::string_view source) {
     return code;
 }
 
-/** From the package, from the memory card, or from the compiler. Empty if there is none. */
+/** From the memory card or from the compiler. Empty if there is none. */
 Code make_program(uint64_t hash, bool fragment, std::string_view source) {
     const std::string name = program_name(hash, fragment);
     const std::string folder = cache_folder();
-    Code code = read_file(PackageFolder + ("/" + name) + ".gxp");
-    if (code.empty()) {
-        code = read_file(folder + "/" + name + ".gxp");
-    }
+    Code code = read_file(folder + "/" + name + ".gxp");
     if (!code.empty() || !start_compiler()) {
         return code;
     }
     const uint64_t start = sceKernelGetProcessTimeWide();
+    s_compiles.store(true, std::memory_order_relaxed);
     code = compile(fragment, source);
+    s_compiles.store(false, std::memory_order_relaxed);
     sceIoMkdir(folder.c_str(), 0777);
     if (code.empty()) {
         // The text shows what went wrong.
@@ -180,17 +182,20 @@ struct Job {
     std::string source;
 };
 
-std::mutex s_mutex;  // for the three containers
+std::mutex s_mutex;  // for the containers
 std::deque<Job> s_jobs;
 std::unordered_set<uint64_t> s_known;                         // requested before
-std::unordered_map<uint64_t, std::unique_ptr<Code>> s_finished;  // stays: GXM reads the programs as long as they are in use
+std::unordered_map<uint64_t, std::span<const uint32_t>> s_finished;  // empty: it cannot be had
+std::deque<Code> s_codes;                                     // of those that were not in the package. GXM reads them while they are in use
 std::atomic<uint32_t> s_finishedCount{0};
 SceUID s_wake = -1, s_finishedSignal = -1;
 
 void finish(uint64_t hash, Code&& code) {
     {
         const std::lock_guard lock(s_mutex);
-        s_finished.try_emplace(hash, std::make_unique<Code>(std::move(code)));
+        if (!s_finished.contains(hash)) {
+            s_finished.emplace(hash, s_codes.emplace_back(std::move(code)));
+        }
     }
     s_finishedCount.fetch_add(1, std::memory_order_release);
     sceKernelSignalSema(s_finishedSignal, 1);
@@ -211,6 +216,55 @@ bool do_next_job() {
     }
     finish(job.hash, make_program(job.hash, job.fragment, job.source));
     return true;
+}
+
+/**
+ * Reads the programs of the package. They are in one file: with one for each, the console took two minutes to open them
+ * all. It begins with this header and with an entry for each program. tools/make_package.py writes it.
+ */
+void read_package() {
+    struct Header {
+        std::array<char, 4> magic;
+        uint32_t count;
+    };
+    struct Entry {
+        uint64_t hash;
+        uint32_t offset, size;
+    };
+    const uint64_t start = sceKernelGetProcessTimeWide();
+    const SceUID file = sceIoOpen(PackageFile, SCE_O_RDONLY, 0);
+    if (file < 0) {
+        return;
+    }
+    static Code s_package;  // stays, like s_finished
+    s_package.resize(size_t(std::max<SceOff>(sceIoLseek(file, 0, SCE_SEEK_END), 0) + 3) / 4);
+    sceIoLseek(file, 0, SCE_SEEK_SET);
+    const int got = sceIoRead(file, s_package.data(), SceSize(s_package.size() * 4));
+    sceIoClose(file);
+    const auto* const bytes = reinterpret_cast<const uint8_t*>(s_package.data());
+    const uint32_t size = uint32_t(std::max(got, 0));
+    Header header{};
+    if (size >= sizeof header) {
+        std::memcpy(&header, bytes, sizeof header);
+    }
+    if (header.magic != std::array{'D', 'K', 'S', 'P'} || header.count > (size - sizeof header) / sizeof(Entry)) {
+        Log.error("{} cannot be used", PackageFile);
+        return;
+    }
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < header.count; i++) {
+        Entry entry;
+        std::memcpy(&entry, bytes + sizeof header + i * sizeof entry, sizeof entry);
+        if (entry.offset % 4 != 0 || entry.offset > size || entry.size > size - entry.offset) {
+            continue;
+        }
+        if (const std::span code(s_package.data() + entry.offset / 4, entry.size / 4); is_program(code)) {
+            s_finished.try_emplace(entry.hash, code);
+            count++;
+        }
+    }
+    s_finishedCount.fetch_add(count, std::memory_order_release);
+    Log.info("the package has {} programs, read in {} ms", count, (sceKernelGetProcessTimeWide() - start) / 1000);
 }
 
 /** Reads the programs of a folder, so that they are there when the game first needs them. */
@@ -266,8 +320,8 @@ bool prepare_listed() {
 
 int shader_thread(SceSize, void*) {
     const uint64_t start = sceKernelGetProcessTimeWide();
-    const uint32_t count = read_folder(PackageFolder) + read_folder(cache_folder());
-    Log.info("read {} programs in {} ms", count, (sceKernelGetProcessTimeWide() - start) / 1000);
+    const uint32_t count = read_folder(cache_folder());
+    Log.info("read {} programs from the memory card in {} ms", count, (sceKernelGetProcessTimeWide() - start) / 1000);
     bool listed = true;
     for (;;) {
         // What the game waits for comes first.
@@ -291,6 +345,7 @@ uint64_t hash_text(std::string_view text) noexcept {
 
 void start_shader_thread() {
     read_shader_lists();
+    read_package();
     s_wake = sceKernelCreateSema("shader requests", 0, 0, 1 << 20, nullptr);
     s_finishedSignal = sceKernelCreateSema("shaders", 0, 0, 1 << 20, nullptr);
     const SceUID thread = sceKernelCreateThread("shaders", shader_thread, Priority, StackBytes, 0, 0, nullptr);
@@ -309,6 +364,10 @@ void request_program(uint64_t hash, bool fragment, std::string_view source) noex
     sceKernelSignalSema(s_wake, 1);
 }
 
+bool is_compiling() noexcept {
+    return s_compiles.load(std::memory_order_relaxed);
+}
+
 uint32_t finished_programs() noexcept {
     return s_finishedCount.load(std::memory_order_acquire);
 }
@@ -319,18 +378,18 @@ ProgramState find_program(uint64_t hash, Program& result) noexcept {
         result = it->second;
         return result ? ProgramState::Ready : ProgramState::Missing;
     }
-    const Code* code = nullptr;
+    std::span<const uint32_t> code;
     {
         const std::lock_guard lock(s_mutex);
         const auto it = s_finished.find(hash);
         if (it == s_finished.end()) {
             return ProgramState::Pending;
         }
-        code = it->second.get();
+        code = it->second;
     }
     result = {};
-    if (!code->empty()) {
-        result.program = reinterpret_cast<const SceGxmProgram*>(code->data());
+    if (!code.empty()) {
+        result.program = reinterpret_cast<const SceGxmProgram*>(code.data());
         if (!check(sceGxmShaderPatcherRegisterProgram(patcher(), result.program, &result.id), "sceGxmShaderPatcherRegisterProgram")) {
             result.id = nullptr;
         }
@@ -351,6 +410,7 @@ ProgramState wait_for_program(uint64_t hash, Program& result) noexcept {
 }
 
 Program load_program(uint64_t hash, bool fragment, std::string_view source) noexcept {
+    remember_shader(fragment, source);
     request_program(hash, fragment, source);
     Program result;
     wait_for_program(hash, result);

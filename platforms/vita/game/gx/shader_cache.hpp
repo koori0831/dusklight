@@ -1,6 +1,6 @@
 #pragma once
 /**
- * Compiled shader programs. A program comes from the package (app0:gxp), then from the cache on the
+ * Compiled shader programs. A program comes from the package (app0:shaders.gxp), then from the cache on the
  * memory card, and only then from the console's own compiler, libshacccg.suprx, which cannot be
  * shipped with the game.
  */
@@ -40,6 +40,9 @@ ProgramState wait_for_program(uint64_t hash, Program& result) noexcept;
 
 /** Changes when find_program can find more than before. */
 uint32_t finished_programs() noexcept;
+
+/** Whether the shader thread has to make a program at this moment. */
+bool is_compiling() noexcept;
 
 /** Asks and waits. An empty program if it cannot be had. */
 Program load_program(uint64_t hash, bool fragment, std::string_view source) noexcept;

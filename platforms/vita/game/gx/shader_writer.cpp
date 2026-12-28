@@ -705,7 +705,10 @@ struct VertexWriter {
     std::string lightFactors(const ChannelKey& c, uint32_t group) {
         static const std::string Zero = "float4(0.0,0.0,0.0,0.0)", Tiny = "float4(1e-6,1e-6,1e-6,1e-6)";
         const auto towards = [&](uint32_t axis) {
-            return assign("float4", light(group, LightPosition + axis) + " - " + view() + "." + "xyz"[axis]);
+            // Both can add a uniform. In one expression each compiler would choose which one comes first, and the texts
+            // that a PC writes for the package would not be those of the console.
+            const std::string place = light(group, LightPosition + axis);
+            return assign("float4", place + " - " + view() + "." + "xyz"[axis]);
         };
         const std::string x = towards(0), y = towards(1), z = towards(2);
         const std::string square = assign("float4", "max(" + x + " * " + x + " + " + y + " * " + y + " + " + z + " * " + z +
