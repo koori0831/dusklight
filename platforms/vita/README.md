@@ -85,6 +85,7 @@ A file `tour.txt` makes the game visit places by itself, to compare two builds a
 A build with `-DVITA_SAMPLER=ON` looks at the game and the drawing thread every 4 ms and writes where they are
 to `profile.bin`. `tools/profile.py` turns it into a list of functions, with the ELF file of the same
 build. If the game ends with the first samples, the next start leaves the threads alone.
+This works in an emulator. The one console that tried it did not let a thread stop another, and wrote no samples.
 
 `-DVITA_PROCESS_TIMES=ON` adds the time of each kind of process to the log. `-DVITA_DRY_RUN=ON` draws nothing, but
 does all the work of the processor for it: an emulator without a shader compiler skips most of that otherwise.
@@ -92,6 +93,7 @@ does all the work of the processor for it: an emulator without a shader compiler
 `-DVITA_TRAINING=ON` counts what the code does while the game runs, and writes that to `training.gcfn`. Of this file,
 `tools/unpack_training.py` makes the folder for `-DVITA_TRAINING_DATA=...`, with which the compiler lays out the
 code for what runs often. Code that never ran is compiled as without it.
+It has to come from a build with the same options for the compiler: `-Wcoverage-mismatch` names the functions that differ.
 
 With `-DVITA_CAPTURE=ON` the game writes every 300th frame to `ux0:data/dusklight_vita/frames`, or every
 n-th with the number n in the file `period` there. `tools/framereplay/framereplay.py` draws such a file on a

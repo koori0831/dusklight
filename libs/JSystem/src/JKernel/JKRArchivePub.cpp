@@ -190,7 +190,11 @@ void* JKRArchive::getIdxResource(u32 index) {
     JUT_ASSERT(384, isMounted());
     SDIFileEntry* fileEntry = findIdxResource(index);
     if (fileEntry) {
+#if TARGET_VITA
+        return fetchWithButtons(fileEntry);
+#else
         return fetchResource(fileEntry, NULL);
+#endif
     }
 
     return NULL;
@@ -200,7 +204,11 @@ void* JKRArchive::getResource(u16 id) {
     JUT_ASSERT(409, isMounted());
     SDIFileEntry* fileEntry = findIdResource(id);
     if (fileEntry) {
+#if TARGET_VITA
+        return fetchWithButtons(fileEntry);
+#else
         return fetchResource(fileEntry, NULL);
+#endif
     }
 
     return NULL;

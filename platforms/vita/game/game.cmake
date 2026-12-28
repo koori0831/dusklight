@@ -15,9 +15,21 @@ set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
 # -fno-aggressive-loop-optimizations: some loops of the original walk past the end of one member
 #   into the next. GCC may otherwise cut them short.
 # -fsigned-char: like the original.
+# The next line: the original reads colours and other values through pointers to other types, compares "this"
+# with null, counts on overflows, and constructs actors in memory that already holds a part of them.
 add_compile_options(-mtune=cortex-a9 -mfpu=neon -fno-short-enums -fsigned-char
+    -fno-strict-aliasing -fno-delete-null-pointer-checks -fwrapv -fno-lifetime-dse
     -fno-aggressive-loop-optimizations -ffunction-sections -fdata-sections -Wno-multichar
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-trigraphs> $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
+
+# Abseil wants to know at compile time that the address of a function is not null. A precompiled header would
+# bring the option from above back.
+set(files src/d/d_msg_object.cpp src/d/d_msg_scrn_3select.cpp src/d/d_timer.cpp src/dusk/config.cpp
+    src/dusk/interp/frame_interpolation.cpp src/dusk/interp/samples.cpp)
+set_property(SOURCE ${files} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+set_property(SOURCE ${files} APPEND PROPERTY COMPILE_OPTIONS -include ${CMAKE_SOURCE_DIR}/include/dusk_pch.hpp)
+set_property(SOURCE ${files} extern/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+    APPEND PROPERTY COMPILE_OPTIONS -fdelete-null-pointer-checks)
 
 # See system/training.cpp. The names of the files are those of the objects in the build folder.
 option(VITA_TRAINING "Count what the code does, and write it to training.gcfn in ux0:data/dusklight_vita" OFF)
@@ -34,9 +46,11 @@ if (VITA_TRAINING_DATA)
         configure_file("${VITA_TRAINING_DATA}/${file}" "${CMAKE_BINARY_DIR}/training/${name}" COPYONLY)
     endforeach ()
     add_compile_options("-fprofile-use=${CMAKE_BINARY_DIR}/training" -fprofile-partial-training
-        -Wno-missing-profile -Wno-coverage-mismatch)
-    # Its counts come from several threads and do not add up.
-    set_property(SOURCE src/m_Do/m_Do_Reset.cpp APPEND PROPERTY COMPILE_OPTIONS -fprofile-correction)
+        -Wno-missing-profile -Wno-error=coverage-mismatch)
+    # The counts of these do not add up, since several threads counted, or since other options for the compiler
+    # changed the functions a little.
+    set_property(SOURCE src/d/d_meter_button.cpp src/d/d_shop_item_ctrl.cpp src/m_Do/m_Do_Reset.cpp
+        APPEND PROPERTY COMPILE_OPTIONS -fprofile-correction)
 endif ()
 
 # Header-only use, except for the hash containers of Abseil.
@@ -66,7 +80,8 @@ target_include_directories(vita_game_flags INTERFACE
 
 option(VITA_PROCESS_TIMES "Tell the log the time that each kind of process of the game takes" OFF)
 if (VITA_PROCESS_TIMES)
-    target_compile_definitions(vita_game_flags INTERFACE VITA_PROCESS_TIMES=1)
+    set_source_files_properties(src/f_pc/f_pc_draw.cpp src/f_pc/f_pc_executor.cpp PROPERTIES
+        COMPILE_DEFINITIONS VITA_PROCESS_TIMES=1)
 endif ()
 
 foreach (library IN LISTS JSYSTEM_LIBRARIES)
