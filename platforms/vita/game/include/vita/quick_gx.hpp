@@ -6,6 +6,8 @@
 #include <dolphin/gx.h>
 #include <dolphin/mtx.h>
 
+#include <vector>
+
 #include "helpers/batch.hpp"
 
 namespace vita {
@@ -21,6 +23,20 @@ void load_matrix_3x3(u16 address, const float* matrix, u32 rowLength);
  * After the first time only the commands that are left of them in the end are written.
  */
 void reset_textures_and_stages(void (*textures)(), void (*stages)());
+
+/** Commands that the game writes many times. Only for calls that do nothing but write. */
+class RecordedCommands {
+public:
+    bool empty() const { return mBytes.empty(); }
+    /** What the game writes between these two stays here, too. */
+    void begin();
+    void end();
+    void write() const;
+
+private:
+    std::vector<u8> mBytes;
+    u32 mStart = 0;
+};
 
 /** The positions that a template of leaves uses, moved to their place. */
 struct PlacedLeaf {

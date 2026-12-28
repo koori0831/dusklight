@@ -17,7 +17,7 @@
 namespace vita::profile {
 namespace {
 
-constexpr uint32_t Processes = 1024, ReportPeriod = 300, MostLines = 24;
+constexpr uint32_t Processes = 1024, ReportPeriod = 300, MeasuredPeriod = 8, MostLines = 24;
 
 Site s_rest{"rest"};
 Site* s_sites = nullptr;  // all that were used
@@ -46,7 +46,10 @@ std::string site_name(const Site& site) {
 
 }  // namespace
 
-Zone::Zone(Site& site) noexcept : mOuter(s_current) {
+bool g_measures = false;
+
+Site* Zone::enter(Site& site) noexcept {
+    Site* const outer = s_current;
     if (!site.listed) {
         site.listed = true;
         site.next = s_sites;
@@ -54,10 +57,11 @@ Zone::Zone(Site& site) noexcept : mOuter(s_current) {
     }
     site.calls++;
     switch_to(site);
+    return outer;
 }
 
-Zone::~Zone() {
-    switch_to(*mOuter);
+void Zone::leave(Site& outer) noexcept {
+    switch_to(outer);
 }
 
 Site& process_site(int number, bool draws) noexcept {
@@ -70,9 +74,17 @@ void count_disc_read(uint32_t bytes, uint32_t microseconds) noexcept {
 }
 
 void count_frame() {
-    static uint32_t frames = 0;
-    switch_to(*s_current);
-    if (++frames < ReportPeriod) {
+    static uint32_t frames = 0, measured = 0;
+    if (g_measures) {
+        switch_to(s_rest);
+        measured++;
+    }
+    frames++;
+    g_measures = frames % MeasuredPeriod == 0;
+    if (g_measures) {
+        s_last = sceKernelGetProcessTimeWide();
+    }
+    if (frames < ReportPeriod) {
         return;
     }
     std::vector<Site*> sites{&s_rest};
@@ -84,7 +96,7 @@ void count_frame() {
     std::sort(sites.begin(), sites.end(), [](const Site* a, const Site* b) { return a->time > b->time; });
     std::string text;
     for (size_t i = 0; i < std::min<size_t>(sites.size(), MostLines); i++) {
-        fmt::format_to(std::back_inserter(text), "{}{} {:.2f}", i == 0 ? "" : ", ", site_name(*sites[i]), float(sites[i]->time) / float(frames) / 1000);
+        fmt::format_to(std::back_inserter(text), "{}{} {:.2f}", i == 0 ? "" : ", ", site_name(*sites[i]), float(sites[i]->time) / float(std::max(measured, 1u)) / 1000);
     }
     DuskLog.info("ms per frame: {}", text);
     if (const uint32_t bytes = s_discBytes.exchange(0); bytes != 0) {
@@ -93,7 +105,7 @@ void count_frame() {
     for (Site* site : sites) {
         site->time = site->calls = 0;
     }
-    frames = 0;
+    frames = measured = 0;
 }
 
 }  // namespace vita::profile

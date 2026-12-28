@@ -117,6 +117,14 @@ static f32 dummy_3759() {
     return 30.0f;
 }
 
+// For functions that want processes of one name only
+#if TARGET_VITA
+#include <vita/process_list.hpp>
+#define SEARCH_NAMED(name, func, data) vita::judge_named_processes(name, func, data)
+#else
+#define SEARCH_NAMED(name, func, data) fpcM_Search(func, data)
+#endif
+
 static void* s_hitfish_sub(void* a, void* b) {
     if (fopAc_IsActor(a)) {
         mg_fish_class* fish = (mg_fish_class*)a;
@@ -132,7 +140,7 @@ static s32 pl_check(mg_fish_class* i_this, f32 speed) {
         return 1;
     }
 
-    fopAc_ac_c* actor = (fopAc_ac_c*)fpcEx_Search(s_hitfish_sub, i_this);
+    fopAc_ac_c* actor = (fopAc_ac_c*)SEARCH_NAMED(fpcNm_MG_FISH_e, s_hitfish_sub, i_this);
     if (actor != NULL) {
         if ((actor->current.pos - i_this->actor.current.pos).abs() < speed) {
             return 3;
@@ -235,11 +243,11 @@ static s32 search_lure(mg_fish_class* i_this, int param_2) {
     };
 
     if (param_2 == 0) {
-        fopAc_ac_c* rod_actor = (fopAc_ac_c*)fpcM_Search(s_lure_sub, i_this);
+        fopAc_ac_c* rod_actor = (fopAc_ac_c*)SEARCH_NAMED(fpcNm_MG_ROD_e, s_lure_sub, i_this);
         if (rod_actor != NULL) {
             dmg_rod_class* rod = (dmg_rod_class*)rod_actor;
             s_fish_ct = 0;
-            fpcM_Search(s_other_search_sub, i_this);
+            SEARCH_NAMED(fpcNm_MG_FISH_e, s_other_search_sub, i_this);
             if (s_fish_ct <= 1) {
                 f32 fVar1 = i_this->field_0x5ec;
                 if (rod->lure_type == MG_LURE_SP) {
@@ -271,7 +279,7 @@ static s32 search_lure(mg_fish_class* i_this, int param_2) {
             }
         }
     } else if (param_2 == 1) {
-        fopAc_ac_c* rod_actor = (fopAc_ac_c*)fpcM_Search(s_esa_sub, i_this);
+        fopAc_ac_c* rod_actor = (fopAc_ac_c*)SEARCH_NAMED(fpcNm_MG_ROD_e, s_esa_sub, i_this);
         if (rod_actor != NULL) {
             dmg_rod_class* rod = (dmg_rod_class*)rod_actor;
             if (i_this->mGedouKind == GEDOU_KIND_KS_2 && rod->hook_kind != 1) {
@@ -353,7 +361,7 @@ static void* s_other_bait_sub(void* a, void* b) {
 }
 
 static s32 search_bait(mg_fish_class* i_this) {
-    void* searchRes = fpcM_Search(s_bait_sub, i_this);
+    void* searchRes = SEARCH_NAMED(fpcNm_FR_e, s_bait_sub, i_this);
     if (searchRes != NULL) {
         i_this->mBaitId = fopAcM_GetID(searchRes);
         if (fpcM_Search(s_other_bait_sub, i_this) == NULL) {

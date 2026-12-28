@@ -7,6 +7,9 @@
 #include "SSystem/SComponent/c_list_iter.h"
 #include "SSystem/SComponent/c_tag_iter.h"
 #include "f_op/f_op_actor_tag.h"
+#if TARGET_VITA
+#include <vita/process_list.hpp>
+#endif
 
 int fopAcIt_Executor(fopAcIt_ExecutorFunc i_execFunc, void* i_data) {
     struct {
@@ -20,6 +23,9 @@ int fopAcIt_Executor(fopAcIt_ExecutorFunc i_execFunc, void* i_data) {
 }
 
 void* fopAcIt_Judge(fopAcIt_JudgeFunc i_judgeFunc, void* i_data) {
+#if TARGET_VITA
+    return vita::judge_actors(i_judgeFunc, i_data);
+#endif
     struct {
         fopAcIt_JudgeFunc func;
         void* data;

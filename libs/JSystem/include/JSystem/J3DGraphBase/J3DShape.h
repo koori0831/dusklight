@@ -140,6 +140,7 @@ public:
     void makeVtxArrayCmd();
     void makeVcdVatCmd();
     void loadPreDrawSetting() const;
+    void callVcdVatCmd() const;
     void setArrayAndBindPipeline() const;
 
     virtual void draw() const;
@@ -219,6 +220,9 @@ private:
     /* 0x14 */ Vec mMin;
     /* 0x20 */ Vec mMax;
     /* 0x2C */ u8* mVcdVatCmd;
+#if TARGET_VITA
+    u32 mVcdVatSize = kVcdVatDLSize;  // what is in use of it
+#endif
     /* 0x30 */ GXVtxDescList* mVtxDesc;
     /* 0x34 */ bool mHasNBT;
     /* 0x38 */ J3DShapeMtx** mShapeMtx;

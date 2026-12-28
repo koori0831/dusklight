@@ -92,6 +92,9 @@ public:
     /* 0x610 */ s16 field_0x610;
     /* 0x612 */ s16 field_0x612;
     /* 0x614 */ s16 field_0x614;
+#if TARGET_VITA
+    bool mHasAsked = false;
+#endif
 };
 
 STATIC_ASSERT(sizeof(daKnob20_c) == 0x618);

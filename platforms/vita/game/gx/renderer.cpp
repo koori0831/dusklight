@@ -5,7 +5,9 @@
 #include <psp2/kernel/sysmem.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <numeric>
 
 #include "../system/log.hpp"
 #include "device.hpp"
@@ -17,6 +19,7 @@
 #include "internal.hpp"
 #include "mesh.hpp"
 #include "texture_cache.hpp"
+#include "work_clock.hpp"
 
 namespace vita::gx {
 namespace {
@@ -34,8 +37,8 @@ struct Report {
     uint64_t start = 0;
     uint32_t frames = 0, slowest = 0;
     uint64_t last = 0;
-    uint64_t gameWaits = 0, gameIdle = 0, drawingIdle = 0, gpuWaits = 0, gpu = 0;
-    uint64_t state = 0, vertices = 0, meshes = 0;
+    uint64_t gameWaits = 0, gameIdle = 0, drawingIdle = 0, gpuWaits = 0;
+    std::array<uint64_t, SceneKinds> gpu{};
     DrawCounts counts;
 };
 Report s_report;
@@ -47,10 +50,16 @@ void write_report(uint64_t now) {
     const uint64_t all = now - s_report.start;
     Log.info("{:.1f} ms per frame, the slowest {:.1f}: game {:.1f}, waits for the drawing {:.1f}, idle {:.1f}; GPU {:.1f}", time(all),
              float(s_report.slowest) / 1000, time(rest(all, s_report.gameWaits + s_report.gameIdle)), time(s_report.gameWaits),
-             time(s_report.gameIdle), time(s_report.gpu));
-    Log.info("drawing {:.1f} ms: states {:.1f}, vertices {:.1f}, meshes {:.1f}; waits for the GPU {:.1f}",
-             time(rest(all, s_report.drawingIdle + s_report.gpuWaits)), time(s_report.state), time(s_report.vertices), time(s_report.meshes),
-             time(s_report.gpuWaits));
+             time(s_report.gameIdle), time(std::accumulate(s_report.gpu.begin(), s_report.gpu.end(), uint64_t(0))));
+    const auto gpu = [&](SceneKind kind) { return time(s_report.gpu[uint32_t(kind)]); };
+    Log.info("GPU: {:.1f} ms for the world, {:.1f} for the rest of the picture, {:.1f} for shadows and the map, {:.1f} for copies and effects",
+             gpu(SceneKind::World), gpu(SceneKind::Rest), gpu(SceneKind::Offscreen), gpu(SceneKind::Texture));
+    const std::array<float, Works> times = take_work_times();
+    const auto work = [&](Work part) { return times[uint32_t(part)] / 1000; };
+    Log.info("drawing {:.1f} ms: commands {:.1f}, states {:.1f}, textures {:.1f}, uniforms {:.1f}, vertices {:.1f}, meshes {:.1f}, calls {:.1f}, "
+             "scenes {:.1f}; waits for the GPU {:.1f}",
+             time(rest(all, s_report.drawingIdle + s_report.gpuWaits)), work(Work::Commands), work(Work::States), work(Work::Textures),
+             work(Work::Uniforms), work(Work::Vertices), work(Work::Meshes), work(Work::Calls), work(Work::Scenes), time(s_report.gpuWaits));
     const DrawCounts& counts = s_report.counts;
     const TextureCounts textures = take_texture_counts();
     Log.info("per frame {:.0f} draws, {:.0f} states and {:.0f} updates, {:.0f} batches, {:.0f} vertices, {:.0f} meshes with {:.0f} indices, {:.1f} KiB of "
@@ -78,10 +87,9 @@ void add_to_report() {
     s_report.gameIdle += s_idle.exchange(0, std::memory_order_relaxed);
     s_report.drawingIdle += take_drawing_idle_time();
     s_report.gpuWaits += take_gpu_wait_time();
-    s_report.gpu += take_gpu_time();
-    s_report.state += counts.stateTime;
-    s_report.vertices += counts.vertexTime;
-    s_report.meshes += counts.meshTime;
+    for (uint32_t i = 0; i < SceneKinds; i++) {
+        s_report.gpu[i] += take_gpu_time(SceneKind(i));
+    }
     s_report.counts.draws += counts.draws;
     s_report.counts.states += counts.states;
     s_report.counts.updates += counts.updates;
@@ -106,6 +114,7 @@ void start() {
 }
 
 void first_job() {
+    start_measuring(frame_number());
     start_frame();
     age_textures();
     age_meshes();

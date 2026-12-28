@@ -16,7 +16,8 @@ constexpr int Priority = 0x48, StackBytes = 16 * 1024;
 volatile unsigned int* s_values = nullptr;
 uint32_t s_scene = 1;  // the next one
 uint64_t s_kicked[Scenes];
-std::atomic<uint32_t> s_busy{0};
+SceneKind s_kinds[Scenes];
+std::atomic<uint32_t> s_busy[SceneKinds]{};
 SceUID s_waiting = -1;
 
 SceGxmNotification notification(uint32_t scene) {
@@ -32,7 +33,7 @@ int clock_thread(SceSize, void*) {
             sceGxmNotificationWait(&done);
         }
         const uint64_t now = sceKernelGetProcessTimeWide();
-        s_busy.fetch_add(uint32_t(now - std::max(last, s_kicked[scene % Scenes])), std::memory_order_relaxed);
+        s_busy[uint32_t(s_kinds[scene % Scenes])].fetch_add(uint32_t(now - std::max(last, s_kicked[scene % Scenes])), std::memory_order_relaxed);
         last = now;
     }
     return 0;
@@ -52,7 +53,8 @@ void start_gpu_clock() noexcept {
     }
 }
 
-SceGxmNotification scene_done() noexcept {
+SceGxmNotification scene_done(SceneKind kind) noexcept {
+    s_kinds[s_scene % Scenes] = kind;
     s_kicked[s_scene % Scenes] = sceKernelGetProcessTimeWide();
     return notification(s_scene);
 }
@@ -62,8 +64,8 @@ void scene_kicked() noexcept {
     sceKernelSignalSema(s_waiting, 1);
 }
 
-uint32_t take_gpu_time() noexcept {
-    return s_busy.exchange(0, std::memory_order_relaxed);
+uint32_t take_gpu_time(SceneKind kind) noexcept {
+    return s_busy[uint32_t(kind)].exchange(0, std::memory_order_relaxed);
 }
 
 }  // namespace vita::gx

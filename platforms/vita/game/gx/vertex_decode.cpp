@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstring>
 
+#include "copy.hpp"
 #include "gx/gx.hpp"
 #include "internal.hpp"
 
@@ -334,7 +335,7 @@ void VertexDecoder::decode(const uint8_t* vertices, uint32_t vertexSize, uint32_
             }
             column.convert(column, sources, now, target, mStride);
         }
-        std::memcpy(out + done * mStride, buffer, now * mStride);
+        copy_words(out + done * mStride, buffer, now * mStride);
     }
 }
 

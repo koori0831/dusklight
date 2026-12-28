@@ -21,6 +21,8 @@ struct DrawState {
     std::array<uint8_t, 2> lightAlphaMask;
     std::array<uint8_t, 3> pickedMatrix;      // attributes with the texture matrices that the vertex picks
     bool writesColor;
+    bool keepsAlpha;  // the draw replaces the colours and leaves the alpha alone, which is known: it writes `alpha` again
+    float alpha;
     bool viewSpace;  // the vertices come in view space already
 };
 

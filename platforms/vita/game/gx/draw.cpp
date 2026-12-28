@@ -13,6 +13,7 @@
 #include <xxhash.h>
 
 #include "capture.hpp"
+#include "copy.hpp"
 #include "device.hpp"
 #include "draw_state.hpp"
 #include "gpu_memory.hpp"
@@ -25,6 +26,7 @@
 #include "texture_cache.hpp"
 #include "triangles.hpp"
 #include "vertex_decode.hpp"
+#include "work_clock.hpp"
 
 namespace vita::gx {
 namespace {
@@ -44,24 +46,6 @@ constexpr bool DryRun = true;
 #else
 constexpr bool DryRun = false;
 #endif
-
-/** Adds the time that it exists to a sum. There are hundreds in a frame, so only a few frames ask for the time. */
-class Timer {
-public:
-    explicit Timer(uint32_t& sum) : mSum(sum), mStart(frame_number() % Period == 0 ? sceKernelGetProcessTimeWide() : 0) {}
-    Timer(const Timer&) = delete;
-    Timer& operator=(const Timer&) = delete;
-    ~Timer() {
-        if (mStart != 0) {
-            mSum += uint32_t(sceKernelGetProcessTimeWide() - mStart) * Period;
-        }
-    }
-
-private:
-    static constexpr uint32_t Period = 16;
-    uint32_t& mSum;
-    uint64_t mStart;
-};
 
 // ---------------------------------------------------------------------------------------------
 // Programs
@@ -258,7 +242,7 @@ Blend current_blend(const DrawState& state) {
     // Without alpha in the frame buffer nobody reads what is there. To leave it alone would cost a read of the target.
     if (!g_gxState.colorUpdate) {
         blend.mask = hasAlpha && g_gxState.alphaUpdate ? SCE_GXM_COLOR_MASK_A : SCE_GXM_COLOR_MASK_NONE;
-    } else if (hasAlpha && !g_gxState.alphaUpdate) {
+    } else if (hasAlpha && !g_gxState.alphaUpdate && !state.keepsAlpha) {
         blend.mask = SCE_GXM_COLOR_MASK_R | SCE_GXM_COLOR_MASK_G | SCE_GXM_COLOR_MASK_B;
     }
     switch (g_gxState.blendMode) {
@@ -345,16 +329,21 @@ SceGxmDepthFunc depth_function() {
                                                     SCE_GXM_DEPTH_FUNC_EQUAL,         SCE_GXM_DEPTH_FUNC_LESS_EQUAL,
                                                     SCE_GXM_DEPTH_FUNC_GREATER,       SCE_GXM_DEPTH_FUNC_NOT_EQUAL,
                                                     SCE_GXM_DEPTH_FUNC_GREATER_EQUAL, SCE_GXM_DEPTH_FUNC_ALWAYS};
+    if (is_backdrop()) {
+        return SCE_GXM_DEPTH_FUNC_LESS_EQUAL;
+    }
     return g_gxState.depthCompare ? Functions[uint32_t(g_gxState.depthFunc) & 7] : SCE_GXM_DEPTH_FUNC_ALWAYS;
 }
 
 void draw_triangles(const uint16_t* indices, uint32_t count) {
     if constexpr (!DryRun) {
+        const Working working(Work::Calls);
         check(sceGxmDraw(context(), SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count), "sceGxmDraw");
     }
 }
 
 void set_uniforms(const Shader& shader, bool fragment) {
+    const Working working(Work::Uniforms);
     void* buffer = nullptr;
     if constexpr (DryRun) {
         static float s_dryBuffer[4096];
@@ -379,11 +368,24 @@ void set_uniforms(const Shader& shader, bool fragment) {
             continue;
         }
         if (u.plain) {
-            std::memcpy(static_cast<float*>(buffer) + u.offset, values, u.floats * sizeof(float));
+            copy_words(static_cast<float*>(buffer) + u.offset, values, u.floats * sizeof(float));
         } else {
             sceGxmSetUniformDataF(buffer, u.parameter, 0, u.floats, values);
         }
     }
+}
+
+std::array<SceGxmTexture, MaxUnits> find_textures() {
+    const Working working(Work::Textures);
+    std::array<SceGxmTexture, MaxUnits> textures;
+    for (uint32_t i = 0; i < s_state.unitCount; i++) {
+        const TextureUse use = find_texture(s_state.unitMap[i], s_state.alphaRead >> i & 1);
+        textures[i] = use.texture;
+        if (use.blackTexels) {
+            s_state.fragment.blackTexels |= uint8_t(1u << i);
+        }
+    }
+    return textures;
 }
 
 /** Brings the state of the game to the GPU. False if a draw with it shows nothing. */
@@ -396,14 +398,7 @@ bool set_up(bool wide) {
     if (!s_state.writesColor && !writesDepth) {
         return false;
     }
-    std::array<SceGxmTexture, MaxUnits> textures;
-    for (uint32_t i = 0; i < s_state.unitCount; i++) {
-        const TextureUse use = find_texture(s_state.unitMap[i], s_state.alphaRead >> i & 1);
-        textures[i] = use.texture;
-        if (use.blackTexels) {
-            s_state.fragment.blackTexels |= uint8_t(1u << i);
-        }
-    }
+    const std::array<SceGxmTexture, MaxUnits> textures = find_textures();
     s_state.viewSpace = wide;
     build_vertex_state(s_state);
 
@@ -425,6 +420,9 @@ bool set_up(bool wide) {
         return false;
     }
     apply_view();
+    if ((blend.mask & SCE_GXM_COLOR_MASK_A) != 0 && !s_state.keepsAlpha) {
+        alpha_written();
+    }
 
     const SceGxmDepthFunc depth = depth_function();
     const SceGxmCullMode cull = wide || g_gxState.cullMode == GX_CULL_NONE ? SCE_GXM_CULL_NONE :
@@ -435,6 +433,7 @@ bool set_up(bool wide) {
     const int factor = whole(backs ? g_gxState.backScale : g_gxState.frontScale);
     const int units = whole(backs ? g_gxState.backOffset : g_gxState.frontOffset);
     if (s_batch.drawable) {
+        const Working working(Work::Calls);
         if constexpr (!DryRun) {
             bind_vertex_program(vertex.patched);
             bind_fragment_program(program);
@@ -504,7 +503,7 @@ bool bring_state(bool wide) {
     if (sameContext && sameMatrix && (dirty & ~DirtyImmediates) == 0) {
         return s_batch.visible;
     }
-    const Timer timer(s_counts.stateTime);
+    const Working working(Work::States);
     flush_draws();
     s_batch.matrix = g_gxState.currentPnMtx;
     if (!sameContext || (dirty & (DirtyPipeline | DirtyTextures)) != 0 || !update_uniforms()) {
@@ -698,7 +697,7 @@ void draw(const DrawCall& call) noexcept {
     if (!bring_state(wide)) {
         return;
     }
-    const Timer timer(s_counts.vertexTime);
+    const Working working(Work::Vertices);
     prepare_decoder(call.format);
     s_counts.vertices += call.vertexCount;
     if (wide) {
@@ -719,7 +718,7 @@ bool draw_shape(const ShapeList& list) noexcept {
     if (shape->indexCount == 0 || !bring_state(false)) {
         return true;
     }
-    const Timer timer(s_counts.meshTime);
+    const Working working(Work::Meshes);
     const VertexLayout& layout = s_batch.vertexShader->layout;
     bool isNew = false;
     const Mesh* const mesh = find_mesh(*shape, list, s_state, layout, isNew);

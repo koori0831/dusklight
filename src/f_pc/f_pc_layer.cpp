@@ -6,6 +6,12 @@
 #include "f_pc/f_pc_layer.h"
 #include "f_pc/f_pc_method_iter.h"
 #include "f_pc/f_pc_method_tag.h"
+#if TARGET_VITA
+#include <vita/process_list.hpp>
+#define LAYERS_CHANGED() vita::processes_changed()
+#else
+#define LAYERS_CHANGED()
+#endif
 
 void fpcLy_CancelQTo(process_method_tag_class* i_methods) {
     fpcMtdTg_MethodQTo(i_methods);
@@ -25,11 +31,13 @@ BOOL fpcLy_CancelMethod(process_method_tag_class* i_layer) {
 
 int fpcLy_IntoQueue(layer_class* i_layer, int i_treeListNo, create_tag_class* i_createTag, int i_no) {
     int ret = cTg_InsertToTree(&i_layer->node_tree, i_treeListNo, i_createTag, i_no);
+    LAYERS_CHANGED();
     return ret;
 }
 
 int fpcLy_ToQueue(layer_class* i_layer, int i_treeListNo, create_tag_class* i_createTag) {
     int ret = cTg_AdditionToTree(&i_layer->node_tree, i_treeListNo, i_createTag);
+    LAYERS_CHANGED();
     return ret;
 }
 
@@ -37,6 +45,7 @@ int fpcLy_QueueTo(layer_class* i_layer, create_tag_class* i_createTag) {
     UNUSED(i_layer);
 
     int ret = cTg_SingleCutFromTree(i_createTag);
+    LAYERS_CHANGED();
     return ret;
 }
 
@@ -130,11 +139,13 @@ layer_class* fpcLy_Layer(fpc_ProcID i_id) {
 
 void fpcLy_Regist(layer_class* i_layer) {
     cLs_Addition(&l_fpcLy_LayerList, (node_class*)i_layer);
+    LAYERS_CHANGED();
 }
 
 int fpcLy_Delete(layer_class* i_layer) {
     if (i_layer->node_tree.mpLists->mSize == 0 && i_layer->cancel_list.mSize == 0) {
         cLs_SingleCut((node_class*)i_layer);
+        LAYERS_CHANGED();
         *i_layer = l_fpcLy_Crear;
         return 1;
     }

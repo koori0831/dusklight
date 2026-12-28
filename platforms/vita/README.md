@@ -68,6 +68,14 @@ That is enough for translations. Code and textures of mods do not work yet.
 Display lists of static shapes become indexed meshes in GPU memory the first time they are drawn
 (`game/gx/mesh.cpp`). The disc image is read 128 KiB at a time (`game/system/nod.cpp`).
 
+The bloom is a chain of small pictures of our own (`game/gx/effects.cpp`) instead of the copies and layers that the
+GameCube needed. Copies of the picture that only a late draw reads wait until that draw comes. The sky comes after the
+ground, behind it. Draws that leave the alpha of the picture alone write the known value again: the GPU leaves out what
+lies behind other things only if a draw replaces all four channels.
+
+Most of what the game sends to the GPU changes nothing. `game/gx/command_reader.cpp` passes over it. Searches for an
+actor go through a compact list instead of the actors themselves (`game/system/process_list.cpp`).
+
 The JPEG hardware decodes the pictures of movies (`game/system/movie.cpp`).
 
 The game moves on by a 30th of a second with every step, so it would play in slow motion when a picture takes
@@ -77,8 +85,8 @@ with the name `every_picture` in `ux0:data/dusklight_vita` turns that off.
 ### What it reports
 
 `ux0:data/dusklight_vita/dusklight.log` tells what happened. Every 300 frames it adds the time of a frame on
-both cores and the GPU, the parts of the game that took the most, and how many draws, meshes and shaders
-there were. A file with the name `verbose` next to it adds the reports of the game itself.
+both cores and the GPU, what the drawing and each kind of scene took, the parts of the game that took the most, and how
+many draws, meshes and shaders there were. A file with the name `verbose` next to it adds the reports of the game itself.
 
 A file `tour.txt` makes the game visit places by itself, to compare two builds at the same spots.
 `game/system/tour.cpp` describes the format. It can also make a fast console, or an emulator, slower.

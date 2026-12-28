@@ -14,14 +14,24 @@ struct Site {
     bool listed = false;
 };
 
+/** To ask for the time takes as long as many of the functions that are measured, so only some frames do it. */
+extern bool g_measures;
+
 class Zone {
 public:
-    explicit Zone(Site& site) noexcept;
-    ~Zone();
+    explicit Zone(Site& site) noexcept : mOuter(g_measures ? enter(site) : nullptr) {}
+    ~Zone() {
+        if (mOuter != nullptr) {
+            leave(*mOuter);
+        }
+    }
     Zone(const Zone&) = delete;
     Zone& operator=(const Zone&) = delete;
 
 private:
+    static Site* enter(Site& site) noexcept;
+    static void leave(Site& outer) noexcept;
+
     Site* mOuter;
 };
 
@@ -39,7 +49,7 @@ void count_disc_read(uint32_t bytes, uint32_t microseconds) noexcept;
 #define VITA_ZONE(text)                                   \
     static ::vita::profile::Site vitaZoneSite{text};      \
     const ::vita::profile::Zone vitaZone { vitaZoneSite }
-// There are hundreds of these in a frame, so asking for the time takes a good part of a millisecond.
+// There are hundreds of these in a frame.
 #if VITA_PROCESS_TIMES
 #define VITA_PROCESS_ZONE(number, draws) \
     const ::vita::profile::Zone vitaZone { ::vita::profile::process_site(number, draws) }

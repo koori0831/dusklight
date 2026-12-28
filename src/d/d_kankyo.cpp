@@ -1,5 +1,8 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
+#if TARGET_VITA
+#include <vita/quick_gx.hpp>
+#endif
 #include "d/d_kankyo.h"
 #include "dusk/memory.h"
 #ifdef __REVOLUTION_SDK__
@@ -8384,8 +8387,38 @@ void dKy_setLight() {
     kankyo->sun_light_pos = kankyo->sun_pos;
 }
 
+#if TARGET_VITA
+/** The game sets all lights dozens of times in a frame, nearly always to what they were. */
+static bool isSameLight(const LightStatus& a, const LightStatus& b) {
+    const auto same = [](const Vec& a, const Vec& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    return same(a.position, b.position) && same(a.mLightDir, b.mLightDir) && memcmp(&a.color, &b.color, sizeof(a.color)) == 0 &&
+           a.mRefDist == b.mRefDist && a.mRefBrightness == b.mRefBrightness && a.mDistFn == b.mDistFn && a.mCutoff == b.mCutoff &&
+           a.mSpotFn == b.mSpotFn;
+}
+#endif
+
 void dKy_GlobalLight_set() {
     MtxP view_mtx = j3dSys.getViewMtx();
+
+#if TARGET_VITA
+    static vita::RecordedCommands s_commands;
+    static LightStatus s_lights[8];
+    static Mtx s_view;
+    bool same = !s_commands.empty() && memcmp(s_view, view_mtx, sizeof(Mtx)) == 0;
+    for (int i = 0; i < 8; i++) {
+        if (lightStatusData[i].mRefDist <= 0.0f) {
+            lightStatusData[i].mRefDist = 0.000001f;
+        }
+        same = same && isSameLight(s_lights[i], lightStatusData[i]);
+    }
+    if (same) {
+        s_commands.write();
+        return;
+    }
+    memcpy(s_view, view_mtx, sizeof(Mtx));
+    memcpy(s_lights, lightStatusData, sizeof(s_lights));
+    s_commands.begin();
+#endif
 
     for (int i = 0; i < 8; i++) {
         LightStatus* light_status = &lightStatusData[i];
@@ -8408,6 +8441,9 @@ void dKy_GlobalLight_set() {
         GXInitLightSpot(&light_obj, light_status->mCutoff, light_status->mSpotFn);
         GXLoadLightObjImm(&light_obj, (GXLightID)lightMaskData[i]);
     }
+#if TARGET_VITA
+    s_commands.end();
+#endif
 }
 
 inline int dLVI_getSWLight(stage_pure_lightvec_info_class* i_info) {

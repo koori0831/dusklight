@@ -11,6 +11,7 @@
 #include "d/actor/d_a_player.h"
 #include "d/d_meter2_info.h"
 #include "SSystem/SComponent/c_math.h"
+#include "SSystem/SComponent/c_counter.h"
 #include <cstdio>
 #include <cstring>
 
@@ -177,6 +178,14 @@ void daKnob20_c::setActionFromFlow() {
             return;
         }
     }
+#if TARGET_VITA
+    // To ask the story if the door opens takes long, and nobody can tell before the player comes near.
+    const bool isNear = daPy_getPlayerActorClass()->current.pos.abs2(current.pos) < 1000.0f * 1000.0f;
+    if (mHasAsked && !isNear && (g_Counter.mCounter0 + u32(fopAcM_GetID(this))) % 16 != 0) {
+        return;
+    }
+    mHasAsked = true;
+#endif
     int local_18;
     if (checkOpenDoor(&local_18) != 0) {
         if (local_18 != 0) {

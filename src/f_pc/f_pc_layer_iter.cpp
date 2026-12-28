@@ -7,6 +7,9 @@
 #include "SSystem/SComponent/c_tag_iter.h"
 #include "SSystem/SComponent/c_tree_iter.h"
 #include "f_pc/f_pc_layer.h"
+#if TARGET_VITA
+#include <vita/process_list.hpp>
+#endif
 
 int fpcLyIt_OnlyHere(layer_class* i_layer, fpcLyIt_OnlyHereFunc i_func, void* i_data) {
     layer_iter iter;
@@ -51,6 +54,9 @@ void* fpcLyIt_Judge(layer_class* i_layer, fpcLyIt_JudgeFunc i_func, void* i_data
 }
 
 void* fpcLyIt_AllJudge(fpcLyIt_JudgeFunc i_func, void* i_data) {
+#if TARGET_VITA
+    return vita::judge_processes(i_func, i_data);
+#endif
     void* ret;
 
     layer_iter iter;

@@ -223,6 +223,28 @@ void capture_copy(const void* source, const void* target, uint32_t width, uint32
     }
 }
 
+void capture_effect(const CapturedEffect& effect) noexcept {
+    if (!s_capturing) {
+        return;
+    }
+    s_written.insert(effect.pixels);
+    begin("EFCT");
+    put(effect.pixels);
+    put(effect.width);
+    put(effect.height);
+    put(uint32_t(effect.blend != nullptr ? effect.blend->colorSrc : SCE_GXM_BLEND_FACTOR_ONE));
+    put(uint32_t(effect.blend != nullptr ? effect.blend->colorDst : SCE_GXM_BLEND_FACTOR_ZERO));
+    put(uint32_t(effect.blend != nullptr ? effect.blend->colorMask : SCE_GXM_COLOR_MASK_ALL));
+    put(uint32_t(effect.textures.size()));
+    for (const SceGxmTexture& texture : effect.textures) {
+        put(sceGxmTextureGetData(&texture));
+    }
+    put(uint32_t(effect.numbers.size()));
+    put(effect.numbers.data(), uint32_t(effect.numbers.size_bytes()));
+    put_text(std::string(effect.body));
+    end();
+}
+
 void capture_state() noexcept {
     if (s_capturing) {
         begin("STAT");

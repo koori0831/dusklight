@@ -17,14 +17,16 @@
 #include "capture.hpp"
 #include "dolphin/vi/vi_internal.hpp"
 #include "draw.hpp"
-#include "gpu_clock.hpp"
+#include "effects.hpp"
 #include "gfx/depth_peek.hpp"
 #include "gfx/recording.hpp"
 #include "gfx/tex_copy_conv.hpp"
+#include "gpu_clock.hpp"
 #include "gpu_memory.hpp"
 #include "gx/gx.hpp"
 #include "internal.hpp"
 #include "shader_cache.hpp"
+#include "work_clock.hpp"
 
 extern "C" void sceGxmDepthStencilSurfaceSetBackgroundMask(SceGxmDepthStencilSurface* surface, SceBool mask);  // the SDK only has its stub
 
@@ -111,17 +113,20 @@ struct Target {
     uint8_t* stencil = nullptr;  // only for draw_mask
     SceGxmSyncObject* sync = nullptr;
     bool depthStored = false;  // a scene left its depth in the memory
+    bool storesDepth = true;   // the scenes to come do that
     bool masked = false;       // and a mask, see draw_mask
     float backgroundDepth = 1;
     Clear clear;               // to do at the start of the next scene
+    std::optional<float> alpha;  // of all pixels
     SceGxmColorSurface colorSurface{};
     SceGxmDepthStencilSurface depthSurface{};
 };
 
 Target s_screen;
+Target s_textureTarget;  // for a scene on a GpuTexture
 std::map<std::pair<uint32_t, uint32_t>, Target> s_offscreen;
 Target* s_target = &s_screen;
-bool s_inScene = false;
+bool s_inScene = false, s_firstScene = false, s_inTextureScene = false;
 uint32_t s_scene = 0;
 
 struct RenderTargetSet {
@@ -166,7 +171,10 @@ Bound s_bound;
 
 Viewport s_viewport{0, 0, float(ScreenWidth), float(ScreenHeight), 0, 1}, s_screenViewport{};
 ClipRect s_scissor{0, 0, int32_t(ScreenWidth), int32_t(ScreenHeight)}, s_screenScissor{};
-bool s_viewDirty = true, s_masked = false;
+bool s_viewDirty = true, s_masked = false, s_backdrop = false;
+
+constexpr uint32_t FramesInUse = 30;  // that a copy counts as needed after the last use
+bool s_copyMayWait = false;
 
 void set_full_view(const Target& target) {
     const float width = float(target.width), height = float(target.height);
@@ -303,7 +311,8 @@ bool begin_scene(Target& target, bool withDepth) {
         sceGxmDepthStencilSurfaceSetBackgroundMask(&target.depthSurface, SCE_TRUE);
         sceGxmDepthStencilSurfaceSetForceLoadMode(
             &target.depthSurface, target.depthStored ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED);
-        sceGxmDepthStencilSurfaceSetForceStoreMode(&target.depthSurface, SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED);
+        sceGxmDepthStencilSurfaceSetForceStoreMode(
+            &target.depthSurface, target.storesDepth ? SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_STORE_DISABLED);
     } else {
         sceGxmDepthStencilSurfaceInitDisabled(&target.depthSurface);
     }
@@ -326,8 +335,8 @@ bool begin_scene(Target& target, bool withDepth) {
     return true;
 }
 
-void kick_scene() {
-    const SceGxmNotification done = scene_done();
+void kick_scene(SceneKind kind) {
+    const SceGxmNotification done = scene_done(kind);
     if (check(sceGxmEndScene(s_context, nullptr, &done), "sceGxmEndScene")) {
         scene_kicked();
         s_lastScene = done;
@@ -336,9 +345,10 @@ void kick_scene() {
 
 void end_scene() {
     if (s_inScene) {
-        kick_scene();
+        const Working working(Work::Scenes);
+        kick_scene(s_target != &s_screen ? SceneKind::Offscreen : std::exchange(s_firstScene, false) ? SceneKind::World : SceneKind::Rest);
         s_inScene = false;
-        s_target->depthStored = true;
+        s_target->depthStored = s_target->storesDepth;
         s_target->masked = s_masked;
     }
 }
@@ -377,10 +387,12 @@ void draw_mask(const Target& target, const ClipRect* rect) {
 // Copies
 
 struct CopyProgram {
+    std::string expression;
+    bool fromDepth = false;
     Program fragment;
     SceGxmFragmentProgram* program = nullptr;
 };
-std::map<std::string, CopyProgram> s_copyPrograms;  // by expression
+std::map<std::pair<GXTexFmt, bool>, CopyProgram> s_copyPrograms;  // by format, and whether the alpha of the source does not count
 
 /** What a copy writes, from c, the colour of the source, or z, its depth from 0 to 1. */
 std::string copy_expression(GXTexFmt format, bool opaque, bool& fromDepth) {
@@ -433,72 +445,70 @@ std::string copy_expression(GXTexFmt format, bool opaque, bool& fromDepth) {
     }
 }
 
-SceGxmFragmentProgram* copy_program(const std::string& expression, bool fromDepth) {
-    const auto [it, isNew] = s_copyPrograms.try_emplace(expression);
-    if (isNew && s_quadVertex) {
+CopyProgram create_copy_program(const std::string& expression, bool fromDepth) {
+    CopyProgram result{expression, fromDepth};
+    if (s_quadVertex) {
         const std::string text = std::string("half4 main(float2 t0 : TEXCOORD0, uniform sampler2D s0 : TEXUNIT0) : COLOR\n{\n    ") +
                                  (fromDepth ? "float z = min(tex2D(s0, t0).r, 1.0);\n" : "half4 c = tex2D(s0, t0);\n") +
                                  "    return " + expression + ";\n}\n";
-        it->second.fragment = load_program(hash_text(text), true, text);
-        if (it->second.fragment) {
-            it->second.program = create_fragment_program(it->second.fragment, SCE_GXM_COLOR_MASK_ALL);
+        result.fragment = load_program(hash_text(text), true, text);
+        if (result.fragment) {
+            result.program = create_fragment_program(result.fragment, SCE_GXM_COLOR_MASK_ALL);
         }
     }
-    return it->second.program;
+    return result;
 }
 
-void copy_target(Target& source, const ClipRect& rect, GpuTexture& result, const std::string& expression, bool fromDepth) {
-    const bool smooth = !fromDepth && (rect.width != int32_t(result.width) || rect.height != int32_t(result.height));
+const CopyProgram& copy_program(GXTexFmt format, bool opaque) {
+    const auto [it, isNew] = s_copyPrograms.try_emplace({format, opaque});
+    if (isNew) {
+        bool fromDepth = false;
+        const std::string expression = copy_expression(format, opaque, fromDepth);
+        it->second = create_copy_program(expression, fromDepth);
+    }
+    return it->second;
+}
+
+SceGxmTexture picture_of(const Target& target) {
+    SceGxmTexture texture{};
+    check(sceGxmTextureInitLinear(&texture, target.pixels, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, target.width, target.height, 1),
+          "texture of a target");
+    return texture;
+}
+
+void copy_target(Target& source, const ClipRect& rect, GpuTexture& result, const CopyProgram& copy) {
+    const bool smooth = !copy.fromDepth && (rect.width != int32_t(result.width) || rect.height != int32_t(result.height));
     const float width = float(source.width), height = float(source.height);
     const float uv[4] = {float(rect.x) / width, float(rect.y) / height, float(rect.x + rect.width) / width, float(rect.y + rect.height) / height};
-    capture_copy(source.pixels, result.memory, result.width, result.height, uv, expression, fromDepth, smooth);
+    capture_copy(source.pixels, result.memory, result.width, result.height, uv, copy.expression, copy.fromDepth, smooth);
 
     SceGxmTexture texture;
-    const int made = fromDepth ? sceGxmTextureInitLinearStrided(&texture, source.depth, SCE_GXM_TEXTURE_FORMAT_F32M_R, source.width, source.height,
-                                                                ((source.width + TileSize - 1) & ~(TileSize - 1)) * 4) :
-                                 sceGxmTextureInitLinear(&texture, source.pixels, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, source.width,
-                                                         source.height, 1);
-    SceGxmFragmentProgram* const program = copy_program(expression, fromDepth);
-    if (!check(made, "texture of a render target") || program == nullptr) {
+    if (copy.fromDepth) {
+        if (!check(sceGxmTextureInitLinearStrided(&texture, source.depth, SCE_GXM_TEXTURE_FORMAT_F32M_R, source.width, source.height,
+                                                  ((source.width + TileSize - 1) & ~(TileSize - 1)) * 4),
+                   "texture of a depth")) {
+            return;
+        }
+    } else {
+        texture = picture_of(source);
+    }
+    if (copy.program == nullptr) {
         return;
     }
     const SceGxmTextureFilter filter = smooth ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT;
     sceGxmTextureSetMinFilter(&texture, filter);
     sceGxmTextureSetMagFilter(&texture, filter);
-
-    Target target;
-    target.width = result.width;
-    target.height = result.height;
-    target.stride = (result.width + 7) & ~7u;
-    target.pixels = result.memory;
-    if (!begin_scene(target, false)) {
-        return;
+    if (begin_texture_scene(result)) {
+        set_full_view(s_textureTarget);
+        sceGxmSetRegionClip(s_context, SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
+        bind_vertex_program(s_quadProgram);
+        bind_fragment_program(copy.program);
+        bind_depth(SCE_GXM_DEPTH_FUNC_ALWAYS, false);
+        bind_cull(SCE_GXM_CULL_NONE);
+        sceGxmSetFragmentTexture(s_context, 0, &texture);
+        draw_quad(s_textureTarget, {0, 0, int32_t(result.width), int32_t(result.height)}, 0, uv);
+        end_texture_scene();
     }
-    set_full_view(target);
-    sceGxmSetRegionClip(s_context, SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
-    bind_vertex_program(s_quadProgram);
-    bind_fragment_program(program);
-    bind_depth(SCE_GXM_DEPTH_FUNC_ALWAYS, false);
-    bind_cull(SCE_GXM_CULL_NONE);
-    sceGxmSetFragmentTexture(s_context, 0, &texture);
-    draw_quad(target, {0, 0, int32_t(target.width), int32_t(target.height)}, 0, uv);
-    kick_scene();
-    s_bound = {};
-}
-
-std::shared_ptr<GpuTexture> create_render_texture(uint32_t width, uint32_t height) {
-    auto texture = std::make_shared<GpuTexture>();
-    const uint32_t stride = (width + 7) & ~7u;
-    texture->width = width;
-    texture->height = height;
-    texture->memory = allocate_texture_memory(stride * height * 4);
-    if (texture->memory == nullptr) {
-        Log.error("no memory for a picture of {}x{}", width, height);
-        return nullptr;
-    }
-    std::memset(texture->memory, 0, stride * height * 4);
-    check(sceGxmTextureInitLinear(&texture->texture, texture->memory, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, width, height, 1), "sceGxmTextureInitLinear");
-    return texture;
 }
 
 // For GXPeekZ. Reading the depth buffer itself would find a picture that the GPU is working on, so a small copy
@@ -508,6 +518,7 @@ constexpr int FramesWithDepth = 30;  // after the last question
 constexpr const char* DepthCopyExpression =
     "z >= 1.0 ? half4(1.0, 1.0, 1.0, 1.0) : "
     "half4(floor(z * 256.0) / 255.0, floor(frac(z * 256.0) * 256.0) / 255.0, floor(frac(z * 65536.0) * 256.0) / 255.0, 1.0)";
+CopyProgram s_depthCopy;
 std::atomic<int> s_depthAsked{0};
 std::atomic<const uint8_t*> s_depth{nullptr};
 
@@ -521,7 +532,7 @@ void copy_depth() {
         now.depth = create_render_texture(DepthCopyWidth, DepthCopyHeight);
     }
     if (now.depth) {
-        copy_target(s_screen, {0, 0, int32_t(ScreenWidth), int32_t(ScreenHeight)}, *now.depth, DepthCopyExpression, true);
+        copy_target(s_screen, {0, 0, int32_t(ScreenWidth), int32_t(ScreenHeight)}, *now.depth, s_depthCopy);
         now.hasDepth = true;
     }
 }
@@ -531,6 +542,9 @@ void set_clear(Target& target, const Clear& clear) {
     const bool whole = clear.rect.x <= 0 && clear.rect.y <= 0 && clear.rect.x + clear.rect.width >= int32_t(target.width) &&
                        clear.rect.y + clear.rect.height >= int32_t(target.height);
     target.clear = clear;
+    if ((clear.mask & SCE_GXM_COLOR_MASK_A) != 0 && (whole || target.alpha != clear.color[3])) {
+        target.alpha = whole ? std::optional(clear.color[3]) : std::nullopt;
+    }
     if (clear.depth && whole) {
         target.depthStored = false;  // the tiles start with the background depth, without a load
         target.backgroundDepth = clear.depthValue;
@@ -622,22 +636,41 @@ bool start_device() noexcept {
     if (!create_quad_programs()) {
         Log.error("the picture stays black: no shaders");
     }
-    copy_program(DepthCopyExpression, true);  // rather now than when the sun comes up
+    s_depthCopy = create_copy_program(DepthCopyExpression, true);  // rather now than when the sun comes up
+    prepare_effects();
     return true;
+}
+
+std::shared_ptr<GpuTexture> create_render_texture(uint32_t width, uint32_t height) noexcept {
+    auto texture = std::make_shared<GpuTexture>();
+    const uint32_t stride = (width + 7) & ~7u;
+    texture->width = width;
+    texture->height = height;
+    texture->memory = allocate_texture_memory(stride * height * 4);
+    if (texture->memory == nullptr) {
+        Log.error("no memory for a picture of {}x{}", width, height);
+        return nullptr;
+    }
+    std::memset(texture->memory, 0, stride * height * 4);
+    check(sceGxmTextureInitLinear(&texture->texture, texture->memory, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, width, height, 1), "sceGxmTextureInitLinear");
+    return texture;
 }
 
 SceGxmContext* context() noexcept { return s_context; }
 SceGxmShaderPatcher* patcher() noexcept { return s_patcher; }
 uint32_t frame_number() noexcept { return s_frame; }
 uint32_t take_gpu_wait_time() noexcept { return std::exchange(s_gpuWait, 0); }
+std::optional<float> even_alpha() noexcept { return s_target->alpha; }
 uint32_t scene_number() noexcept { return s_scene; }
 bool in_scene() noexcept { return s_inScene; }
 bool view_changed() noexcept { return s_viewDirty; }
+bool is_backdrop() noexcept { return s_backdrop; }
 
 void start_frame() noexcept {
     s_frame++;
     FrameSlot& now = slot();
     if (now.done.address != nullptr) {
+        const Working working(Work::Waits);
         const uint64_t start = sceKernelGetProcessTimeWide();
         sceGxmNotificationWait(&now.done);
         s_gpuWait += uint32_t(sceKernelGetProcessTimeWide() - start);
@@ -657,6 +690,7 @@ void start_frame() noexcept {
     s_screen.pixels = s_display[s_back].base;
     s_screen.sync = s_sync[s_back];
     s_target = &s_screen;
+    s_screen.storesDepth = s_firstScene = true;
     s_frameActive = true;
     capture_frame_start(s_frame);
     const auto& state = aurora::gx::g_gxState;
@@ -682,6 +716,7 @@ void finish_frame() noexcept {
     s_frameActive = false;
     sceGxmPadHeartbeat(&s_screen.colorSurface, s_sync[s_back]);
     const DisplayData data{s_display[s_back].base};
+    const Working working(Work::Waits);
     const uint64_t start = sceKernelGetProcessTimeWide();
     check(sceGxmDisplayQueueAddEntry(s_sync[s_front], s_sync[s_back], &data), "sceGxmDisplayQueueAddEntry");
     s_gpuWait += uint32_t(sceKernelGetProcessTimeWide() - start);
@@ -693,6 +728,7 @@ bool ensure_scene() noexcept {
     if (s_inScene) {
         return true;
     }
+    const Working working(Work::Scenes);
     if (!s_frameActive || !begin_scene(*s_target, true)) {
         return false;
     }
@@ -720,7 +756,8 @@ void apply_view() noexcept {
                                    limit(s_viewport.left + s_viewport.width + 0.5f, target.width));
     const int32_t bottom = std::min(limit(float(s_scissor.y + s_scissor.height), target.height),
                                     limit(s_viewport.top + s_viewport.height + 0.5f, target.height));
-    capture_view(s_viewport.left, s_viewport.top, s_viewport.width, s_viewport.height, s_viewport.znear, s_viewport.zfar,
+    const float nearest = s_backdrop ? 1 : s_viewport.znear, farthest = s_backdrop ? 1 : s_viewport.zfar;
+    capture_view(s_viewport.left, s_viewport.top, s_viewport.width, s_viewport.height, nearest, farthest,
                  {left, top, right - left, bottom - top});
 
     // Whole tiles are cut by the region of the GPU, and the rest by a mask.
@@ -746,13 +783,123 @@ void apply_view() noexcept {
         }
     }
     const float width = s_viewport.width / 2, height = s_viewport.height / 2;
-    const float range = (s_viewport.zfar - s_viewport.znear) / 2;
-    sceGxmSetViewport(s_context, s_viewport.left + width, width, s_viewport.top + height, -height, s_viewport.znear + range, range);
+    const float range = (farthest - nearest) / 2;
+    sceGxmSetViewport(s_context, s_viewport.left + width, width, s_viewport.top + height, -height, nearest + range, range);
     s_viewDirty = false;
+}
+
+void set_backdrop(bool on) noexcept {
+    s_backdrop = on;
+    s_viewDirty = true;  // which makes the next draw set all of its state
+}
+
+void alpha_written() noexcept {
+    // On the screen only the shadows do that, and they put back the old alpha at the end.
+    if (s_target != &s_screen) {
+        s_target->alpha.reset();
+    }
 }
 
 uint8_t* allocate_texture_memory(uint32_t size) noexcept {
     return s_textures.allocate(size);
+}
+
+void let_copy_wait() noexcept { s_copyMayWait = true; }
+
+void use_copy(GpuTexture& texture) noexcept {
+    texture.lastUse = s_frame;
+    if (!texture.waiting) {
+        return;
+    }
+    const WaitingCopy copy = *std::exchange(texture.waiting, std::nullopt);
+    const CopyProgram& program = copy_program(copy.format, copy.opaque);
+    Target source = s_screen;
+    if (copy.frame == s_frame) {
+        end_scene();
+    } else if (program.fromDepth) {
+        return;  // that depth is gone
+    } else {
+        source.pixels = copy.pixels;  // the picture that is on the display now
+    }
+    copy_target(source, copy.rect, texture, program);
+}
+
+QuadProgram create_quad_program(std::string_view body, uint32_t textures, uint32_t numbers, const SceGxmBlendInfo* blend) noexcept {
+    QuadProgram result;
+    result.body = body;
+    if (blend != nullptr) {
+        result.blend = *blend;
+        result.blends = true;
+    }
+    std::string text = "half4 main(float2 t0 : TEXCOORD0";
+    for (uint32_t i = 0; i < textures; i++) {
+        text += fmt::format(", uniform sampler2D s{} : TEXUNIT{}", i, i);
+    }
+    text += fmt::format(", uniform float4 p[{}]) : COLOR\n{{\n{}}}\n", numbers, body);
+    if (const Program fragment = load_program(hash_text(text), true, text)) {
+        result.numbers = sceGxmProgramFindParameterByName(fragment.program, "p");
+        check(sceGxmShaderPatcherCreateFragmentProgram(s_patcher, fragment.id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE,
+                                                       blend, s_quadVertex.program, &result.program),
+              "program of an effect");
+    }
+    return result;
+}
+
+bool begin_texture_scene(GpuTexture& texture) noexcept {
+    end_scene();
+    s_textureTarget = {};
+    s_textureTarget.width = texture.width;
+    s_textureTarget.height = texture.height;
+    s_textureTarget.stride = (texture.width + 7) & ~7u;
+    s_textureTarget.pixels = texture.memory;
+    s_inTextureScene = begin_scene(s_textureTarget, false);
+    return s_inTextureScene;
+}
+
+void end_texture_scene() noexcept {
+    kick_scene(SceneKind::Texture);
+    s_inTextureScene = false;
+    s_bound = {};
+}
+
+void cover_target(const QuadProgram& quad, std::span<const SceGxmTexture> textures, std::span<const float> numbers) noexcept {
+    const Target& target = s_inTextureScene ? s_textureTarget : *s_target;
+    capture_effect({target.pixels, target.width, target.height, textures, numbers, quad.body, quad.blends ? &quad.blend : nullptr});
+    if (quad.program == nullptr) {
+        return;
+    }
+    if (s_masked) {
+        draw_mask(target, nullptr);
+    }
+    set_full_view(target);
+    sceGxmSetRegionClip(s_context, SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
+    bind_vertex_program(s_quadProgram);
+    bind_fragment_program(quad.program);
+    bind_depth(SCE_GXM_DEPTH_FUNC_ALWAYS, false);
+    bind_cull(SCE_GXM_CULL_NONE);
+    bind_depth_bias(0, 0);
+    for (uint32_t i = 0; i < textures.size(); i++) {
+        sceGxmSetFragmentTexture(s_context, i, &textures[i]);
+    }
+    void* uniforms = nullptr;
+    if (quad.numbers == nullptr || check(sceGxmReserveFragmentDefaultUniformBuffer(s_context, &uniforms), "numbers of an effect")) {
+        if (uniforms != nullptr) {
+            sceGxmSetUniformDataF(uniforms, quad.numbers, 0, uint32_t(numbers.size()), numbers.data());
+        }
+        draw_quad(target, {0, 0, int32_t(target.width), int32_t(target.height)}, 0, WholeTexture);
+    }
+}
+
+SceGxmTexture target_picture() noexcept {
+    ensure_scene();  // it may be that the target is only cleared
+    end_scene();
+    return picture_of(*s_target);
+}
+
+void keep_depth_only_if_asked() noexcept {
+    if (s_target == &s_screen) {
+        s_screen.storesDepth = s_depthAsked.load(std::memory_order_relaxed) > 0;
+    }
 }
 
 uint32_t used_texture_memory() noexcept {
@@ -910,14 +1057,23 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
     if (!s_frameActive) {
         return;
     }
+    GpuTexture* const result = texture && rect.width > 0 && rect.height > 0 ? texture->texture.gpu.get() : nullptr;
+    const bool opaque = !gx::efb_has_alpha(sourceFormat);
+    const bool mayWait = std::exchange(s_copyMayWait, false) && !is_offscreen() && !clearColor && !clearAlpha && !clearDepth;
+    if (result != nullptr) {
+        result->waiting.reset();
+        if (mayWait && s_frame - result->lastUse > FramesInUse) {
+            result->waiting = {s_target->pixels, rect, resolveFormat, opaque, s_frame};
+            return;
+        }
+    }
     if (!s_inScene && (s_target->clear.mask != 0 || s_target->clear.depth || !s_target->depthStored)) {
         ensure_scene();  // the copy shows a target that is only cleared
     }
     end_scene();
-    if (texture && texture->texture.gpu && rect.width > 0 && rect.height > 0) {
-        bool fromDepth = false;
-        const std::string expression = copy_expression(resolveFormat, !gx::efb_has_alpha(sourceFormat), fromDepth);
-        copy_target(*s_target, rect, *texture->texture.gpu, expression, fromDepth);
+    if (result != nullptr) {
+        const Working working(Work::Scenes);
+        copy_target(*s_target, rect, *result, copy_program(resolveFormat, opaque));
     }
     Clear clear;
     clear.rect = rect;

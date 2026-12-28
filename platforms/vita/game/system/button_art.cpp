@@ -446,18 +446,21 @@ constexpr Place MenuPlaces[] = {
     {tag("zbtn_n1"), beside(MenuMiddle, ButtonSize, -37)},
 };
 
-/** The words that say what a button does. They are next to it: right of A, left of the others. */
+/**
+ * The words that say what a button does. They are next to it: right of A, left of the others. While the game is played
+ * the picture of the item on Y is where those of B would be, so they are on the other side.
+ */
 struct Words {
     uint64_t pane, button, other;
-    bool right;
+    bool right, rightInPlay;
     float below = 0;  // the place of the button
 };
 constexpr Words ButtonWords[] = {
-    {tag("a_text_n"), tag("abtn_n"), tag("abtn_n1"), true},
-    {tag("b_text_n"), tag("bbtn_n"), tag("bbtn_n1"), false},
-    {tag("x_text_n"), tag("xbtn_n"), 0, false},
-    {tag("y_text_n"), tag("ybtn_n"), 0, false},
-    {tag("z_text_n"), tag("zbtn_n1"), 0, false, 6},  // on the map
+    {tag("a_text_n"), tag("abtn_n"), tag("abtn_n1"), true, true},
+    {tag("b_text_n"), tag("bbtn_n"), tag("bbtn_n1"), false, true},
+    {tag("x_text_n"), tag("xbtn_n"), 0, false, false},
+    {tag("y_text_n"), tag("ybtn_n"), 0, false, false},
+    {tag("z_text_n"), tag("zbtn_n1"), 0, false, false, 6},  // on the map
 };
 
 /** The boxes in the pane are the words themselves and their shadows, which are up to two units away. */
@@ -687,7 +690,8 @@ void fit_layout(uint8_t* layout) noexcept {
         const Pane* const button = find(each.button) != nullptr ? find(each.button) : find(each.other);
         if (words != nullptr && button != nullptr && find(tag("cont_n")) != nullptr && words->parent() == find(tag("cont_n"))->data() &&
             button->parent() == words->parent()) {
-            place_words(panes, *words, *button, each.right, (each.button == tag("zbtn_n1") ? MapSelectWidth : ButtonSize) / 2 + 5, each.below);
+            const float width = each.button == tag("zbtn_n1") ? MapSelectWidth : ButtonSize;
+            place_words(panes, *words, *button, playing ? each.rightInPlay : each.right, width / 2 + 5, each.below);
         }
     }
     fit_symbols(panes, materials, playing);

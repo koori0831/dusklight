@@ -45,6 +45,21 @@ out vec4 color;
 void main() { %s color = %s; }
 """
 
+EFFECT_FRAGMENT = """#version 330 core
+#define half4 vec4
+#define half3 vec3
+#define float2 vec2
+#define tex2D texture
+#define saturate(x) clamp(x, 0.0, 1.0)
+uniform sampler2D s0, s1, s2, s3, s4, s5, s6, s7;
+uniform vec4 p[%d];
+in vec2 t0;
+out vec4 color;
+vec4 effect() {
+%s}
+void main() { color = effect(); }
+"""
+
 
 class Record:
     """The bytes of a record, read from front to back."""
@@ -191,6 +206,36 @@ class Replay:
         glActiveTexture(GL_TEXTURE0)
         glBindTexture(GL_TEXTURE_2D, source.depth if from_depth else source.color)
         self.sampler(0, GL_LINEAR if smooth else GL_NEAREST, GL_LINEAR if smooth else GL_NEAREST, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE)
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+
+    def EFCT(self, r):
+        address, width, height, source, factor, mask, count = r.numbers("7I")
+        textures = r.numbers("%dI" % count)
+        numbers = np.reshape(r.numbers("%df" % r.numbers("I")[0]), (-1, 4))
+        body = r.text()
+        if self.args.list:
+            print("      effect on %x, %dx%d, from %s, blend %d %d:" % (address, width, height, ["%x" % t for t in textures], source, factor),
+                  *np.round(numbers, 4), sep="\n        ")
+        target = self.surface(address, width, height)
+        if body not in self.programs:
+            self.programs[body] = compiled(COPY_VERTEX, EFFECT_FRAGMENT % (len(numbers), body))
+        program = self.programs[body]
+        glUseProgram(program)
+        glUniform4f(glGetUniformLocation(program, "rect"), 0, 0, 1, 1)
+        glUniform4fv(glGetUniformLocation(program, "p"), len(numbers), np.asarray(numbers, np.float32))
+        glBindFramebuffer(GL_FRAMEBUFFER, target.frame)
+        glViewport(0, 0, width, height)
+        for state in (GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_CULL_FACE):
+            glDisable(state)
+        glColorMask(mask & 2, mask & 4, mask & 8, mask & 1)
+        glEnable(GL_BLEND)
+        glBlendEquation(GL_FUNC_ADD)
+        glBlendFunc(FACTORS[source], FACTORS[factor])
+        for i, texture in enumerate(textures):
+            glActiveTexture(GL_TEXTURE0 + i)
+            glBindTexture(GL_TEXTURE_2D, self.surfaces[texture].color)
+            self.sampler(i, GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE)
+            glUniform1i(glGetUniformLocation(program, "s%d" % i), i)
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
 
     def sampler(self, unit, small, large, wrap_s, wrap_t, bias=0.0):

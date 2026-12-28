@@ -19,6 +19,8 @@ TextureUse find_texture(uint32_t map, bool readsAlpha) noexcept;
 
 /** Drops what was not used for a while. */
 void age_textures() noexcept;
+/** After a copy of the picture: memory that was a texture of the game can stand for that copy now. */
+void forget_recent_textures() noexcept;
 
 /** What the cache did since the last call, and what it holds. */
 struct TextureCounts {

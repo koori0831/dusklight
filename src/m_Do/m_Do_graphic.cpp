@@ -61,6 +61,10 @@
 #include <tracy/Tracy.hpp>
 #endif
 
+#if TARGET_VITA
+#include <vita/effects.hpp>
+#endif
+
 class mDoGph_HIO_c : public JORReflexible {
 public:
     mDoGph_HIO_c() {
@@ -1130,10 +1134,16 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
             GXSetCopyFilter(GX_FALSE, NULL, GX_TRUE, sp24->vfilter);
             GXSetTexCopySrc(x_orig, y_orig_pos, width, height);
             GXSetTexCopyDst(halfWidth, halfHeight, GX_TF_Z16, GX_TRUE);
+#if TARGET_VITA
+            vita::let_next_copy_wait();
+#endif
             GXCopyTex(zBufferTex, GX_FALSE);
             GXSetTexCopySrc(x_orig, y_orig_pos, width, height);
             GXSetTexCopyDst(halfWidth, halfHeight,
                             (GXTexFmt)mDoGph_gInf_c::getFrameBufferTimg()->format, GX_TRUE);
+#if TARGET_VITA
+            vita::let_next_copy_wait();
+#endif
             GXCopyTex(frameBufferTex, GX_FALSE);
 #ifdef TARGET_PC
             mDoGph_gInf_c::getFrameBufferTexObj()->reset();
@@ -1563,6 +1573,18 @@ void mDoGph_gInf_c::bloom_c::draw2() {
         divQuad(0);
     }
 
+#if TARGET_VITA
+    // The same steps, but not through GX: seven small pictures instead of twenty scenes of the GPU.
+    if (enabled) {
+        const f32 radius = mBlureSize * ((448.0f / height) / 6400.0f);
+        vita::draw_bloom({mPoint / 255.0f, radius, getInvScale(), mBlureRatio * 16 / 255.0f,
+                          0.25f * dusk::getSettings().game.bloomMultiplier.getValue(), mBlendColor, mMode == 1});
+        GXSetTevSwapModeTable(GX_TEV_SWAP1, GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA);
+        GXSetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);
+    }
+    return;
+#endif
+
     if (enabled) {
         GXCreateFrameBuffer(divRects[2].x + divRects[2].w, divRects[1].y + divRects[1].h);
         GXSetViewportRender(0.0f, 0.0f, width, height, 0.0f, 1.0f); // use oversized viewport to make the math easier
@@ -1969,6 +1991,9 @@ static void retry_captue_frame(view_class* param_0, view_port_class* param_1, in
 #else
         GXSetTexCopyDst(var_r24, var_r23, (GXTexFmt)mDoGph_gInf_c::getFrameBufferTimg()->format, GX_TRUE);
 #endif
+#if TARGET_VITA
+        vita::let_next_copy_wait();
+#endif
         GXCopyTex(tex, GX_FALSE);
         GXPixModeSync();
         GXInvalidateTexAll();
@@ -2325,8 +2350,10 @@ int mDoGph_Painter() {
                 dKy_setLight_again();
             }
 #endif
+#if !TARGET_VITA  // there it comes after the ground
             GX_DEBUG_GROUP(dComIfGd_drawOpaListSky);
             GX_DEBUG_GROUP(dComIfGd_drawXluListSky);
+#endif
 
             GXSetClipMode(GX_CLIP_ENABLE);
 
@@ -2344,6 +2371,13 @@ int mDoGph_Painter() {
             GX_DEBUG_GROUP(dComIfGd_drawOpaListBG);
             GX_DEBUG_GROUP(dComIfGd_drawOpaListDarkBG);
             GX_DEBUG_GROUP(dComIfGd_drawOpaListMiddle);
+
+#if TARGET_VITA
+            vita::set_backdrop(true);
+            GX_DEBUG_GROUP(dComIfGd_drawOpaListSky);
+            GX_DEBUG_GROUP(dComIfGd_drawXluListSky);
+            vita::set_backdrop(false);
+#endif
 
             if (fapGmHIO_getParticle()) {
                 GX_DEBUG_GROUP(dComIfGp_particle_drawFogPri0_B, &draw_info);

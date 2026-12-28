@@ -13,6 +13,9 @@ namespace vita::gx {
 constexpr uint8_t CommandPrefix = GX_AURORA;
 constexpr uint16_t RunCommand = 0x7F01;   // u32: address of a function without arguments
 constexpr uint16_t ShapeCommand = 0x7F02; // u32: address, u32: size, u32: number of a list of draws, see shape_list.hpp
+constexpr uint16_t BloomCommand = 0x7F03;    // BloomSettings, see effects.hpp
+constexpr uint16_t LateCopyCommand = 0x7F04; // the next copy may wait, see vita/effects.hpp
+constexpr uint16_t BackdropCommand = 0x7F05; // u8: whether draws go behind everything else
 
 void start_drawing_thread();
 

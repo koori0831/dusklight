@@ -5,6 +5,7 @@
  */
 #include "gx/fifo.hpp"
 
+#include <dolphin/gd/GDGeometry.h>
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -18,6 +19,7 @@
 #include "../system/sampler.hpp"
 #include "command_reader.hpp"
 #include "drawing_thread.hpp"
+#include "work_clock.hpp"
 
 namespace aurora::gx::fifo {
 
@@ -39,6 +41,8 @@ constexpr Module Log{"gx"};
 constexpr uint32_t Capacity = 6 * 1024 * 1024, Limit = 4 * 1024 * 1024;
 constexpr int Priority = 0x10000100 - 8, StackBytes = 512 * 1024;  // before threads that load and unpack files
 constexpr uint32_t SpinMicroseconds = 30;
+/** Commands go to the reader in pieces of this size, so that it is not woken for every small draw. */
+constexpr uint32_t Piece = 2048;
 
 bool sFrameActive = false;
 std::atomic<DrawDoneCallback> sDrawDone{nullptr};
@@ -52,6 +56,7 @@ std::atomic<uint32_t> sReaderIdle{0}, sWriterIdle{0};  // microseconds
 
 /** Waits until there is something after `processed`. Between the draws of a frame that takes no sleep. */
 uint32_t waitForCommands(uint32_t processed) noexcept {
+    const vita::gx::Working working(vita::gx::Work::Waits);
     const uint64_t start = sceKernelGetProcessTimeWide();
     uint32_t published;
     while ((published = sPublished.load(std::memory_order_acquire)) == processed) {
@@ -125,13 +130,19 @@ void patch_u32(uint32_t offset, uint32_t value) {
     std::memcpy(detail::sBufferData + offset, &swapped, sizeof swapped);
 }
 
+/** Somebody waits for the end of the drawing without asking the reader for it. */
+static bool endsWithDrawDone() noexcept {
+    const uint8_t* const last = detail::sBufferData + detail::sBufferSize - 5;
+    return detail::sBufferSize >= 5 && last[0] == GX_LOAD_BP_REG && last[1] == GX_BP_REG_DRAWDONE;
+}
+
 void publish() noexcept {
     if (detail::sInDisplayList) {
         return;
     }
     if (detail::sBufferSize > Limit) {
         drain();
-    } else if (sFrameActive) {
+    } else if (sFrameActive && (sStreamBase + detail::sBufferSize - sPublished.load(std::memory_order_relaxed) >= Piece || endsWithDrawDone())) {
         publishAll();
     }
 }

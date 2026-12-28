@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Shows where the time of the game went.
 
-    profile.py <dusklight_vita (the ELF file of the build)> <profile.bin> [first second] [last second]
+    profile.py <dusklight_vita (the ELF file of the build)> <profile.bin> [first second] [last second] [function]
+
+With the name of a function (or a part of it) it shows only what runs below that function.
 
 profile.bin is what a build with VITA_SAMPLER=ON leaves in ux0:data/dusklight_vita. The ELF file has to
 be that of the same build. Needs arm-vita-eabi-nm and arm-vita-eabi-c++filt in the PATH.
@@ -12,7 +14,7 @@ import struct
 import subprocess
 import sys
 
-SAMPLE = struct.Struct("<8I")
+SAMPLE = struct.Struct("<16I")
 THREADS = ["game", "drawing", "2", "3"]
 LINK_BASE = 0x81000000
 
@@ -35,6 +37,7 @@ def main():
         data = file.read()
     first = float(sys.argv[3]) if len(sys.argv) > 3 else 0
     last = float(sys.argv[4]) if len(sys.argv) > 4 else 1e9
+    below = sys.argv[5] if len(sys.argv) > 5 else None
     start, end = SAMPLE.unpack_from(data)[:2]
 
     def name(address):
@@ -53,6 +56,11 @@ def main():
         thread = place & 3
         counts[thread] += 1
         chain = [name(pc)] + [name(c - 4) for c in callers if c]
+        if below:
+            depth = next((i for i, function in enumerate(chain) if below in function), None)
+            if depth is None:
+                continue
+            chain = chain[: depth + 1]
         own[thread][chain[0]] += 1
         for function in set(chain):
             whole[thread][function] += 1

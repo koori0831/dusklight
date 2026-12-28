@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -287,15 +288,55 @@ void drop(Map& map, Unused unused) {
     }
 }
 
+/** What a texture came to, for the rest of the frame. The materials ask for the same few again and again. */
+struct RecentTexture {
+    GXTexObj_ object;
+    bool readsAlpha = false;
+    uint32_t frame = 0;
+    TextureUse use{};
+};
+std::array<RecentTexture, 64> s_recent;
+
+RecentTexture& recent_place(const GXTexObj_& object) {
+    const uint32_t address = uint32_t(reinterpret_cast<uintptr_t>(object.data));
+    return s_recent[(address >> 5 ^ address >> 12) % s_recent.size()];
+}
+
 }  // namespace
+
+void forget_recent_textures() noexcept {
+    for (RecentTexture& recent : s_recent) {
+        recent.frame = 0;
+    }
+}
+
+static TextureUse find_texture_of(const GXTexObj_& object, bool readsAlpha, bool& lasts);
 
 TextureUse find_texture(uint32_t map, bool readsAlpha) noexcept {
     const GXTexObj_& object = g_gxState.loadedTextures[map];
+    RecentTexture& recent = recent_place(object);
+    if (recent.frame == frame_number() && recent.readsAlpha == readsAlpha && std::memcmp(&recent.object, &object, sizeof object) == 0) {
+        return recent.use;
+    }
+    bool lasts = false;
+    const TextureUse use = find_texture_of(object, readsAlpha, lasts);
+    if (lasts) {
+        std::memcpy(&recent.object, &object, sizeof object);
+        recent.readsAlpha = readsAlpha;
+        recent.frame = frame_number();
+        recent.use = use;
+    }
+    return use;
+}
+
+/** `lasts`: the result stays the same until the next frame or the next copy of the picture. */
+static TextureUse find_texture_of(const GXTexObj_& object, bool readsAlpha, bool& lasts) {
     if (const auto copy = g_gxState.copyTextures.find(object.data); copy != g_gxState.copyTextures.end()) {
         const auto& handle = copy->second.handle;
         if (!handle || !handle->texture.gpu) {
             return missing_texture();
         }
+        use_copy(*handle->texture.gpu);
         TextureUse use{handle->texture.gpu->texture, false};
         apply_sampler(use.texture, object, 1);
         return use;
@@ -312,7 +353,9 @@ TextureUse find_texture(uint32_t map, bool readsAlpha) noexcept {
             return missing_texture();
         }
         check(sceGxmTextureSetPalette(&use.texture, palette->palette->memory), "sceGxmTextureSetPalette");
+        return use;
     }
+    lasts = object.format() != GX_TF_C14X2;
     return use;
 }
 
@@ -345,6 +388,7 @@ void texture::invalidate_bindings() noexcept {
 }
 
 void evict_copy_texture(const void* data) noexcept {
+    vita::gx::forget_recent_textures();
     g_gxState.copyTextures.erase(data);
     for (auto it = g_gxState.copyTextureCache.begin(); it != g_gxState.copyTextureCache.end();) {
         if (it->first.dest == data) {
@@ -357,6 +401,7 @@ void evict_copy_texture(const void* data) noexcept {
 }
 
 void evict_texture_object(u32 id) noexcept {
+    vita::gx::forget_recent_textures();
     vita::gx::s_objects.erase(id);
 }
 

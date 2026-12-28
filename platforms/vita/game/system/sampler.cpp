@@ -37,7 +37,7 @@ namespace {
 
 constexpr aurora::Module Log{"sampler"};
 constexpr uint32_t Period = 4000;  // microseconds
-constexpr uint32_t MostThreads = 4, Callers = 6, StackWords = 400;
+constexpr uint32_t MostThreads = 4, Callers = 14, StackWords = 700;
 constexpr uint32_t BufferSamples = 4096, MostBytes = 48 * 1024 * 1024;
 constexpr uint32_t TrialRounds = 2500;
 constexpr int Priority = 0x44, StackBytes = 32 * 1024;

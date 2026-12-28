@@ -15,7 +15,7 @@ using namespace aurora;
 using namespace aurora::gx;
 
 constexpr Module Log{"gx"};
-constexpr u32 HeaderBytes = 5;
+constexpr u32 HeaderBytes = 5, NotRecorded = 0xFFFFFFFF;
 
 /** The command that writes to the matrix memory, up to its data. */
 void write_header(u8* out, u16 address, u32 numbers) {
@@ -150,6 +150,22 @@ void reset_textures_and_stages(void (*textures)(), void (*stages)()) {
     s_frontEnd.each([](const auto& mine, auto& theirs) { std::memcpy(&theirs, &mine, sizeof mine); });
     __gx->bpSent = 1;
     __gx->dirtyState |= 3;
+}
+
+void RecordedCommands::begin() {
+    mBytes.clear();
+    mStart = fifo::detail::sInDisplayList ? NotRecorded : fifo::detail::sBufferSize;
+}
+
+void RecordedCommands::end() {
+    if (mStart != NotRecorded) {
+        const u8* const written = fifo::detail::sBufferData;
+        mBytes.assign(written + mStart, written + fifo::detail::sBufferSize);
+    }
+}
+
+void RecordedCommands::write() const {
+    fifo::write_data(mBytes.data(), u32(mBytes.size()));
 }
 
 void place_leaf(const batch::LeafTemplate& leaf, const Vec* positions, const Mtx matrix, PlacedLeaf& out) {

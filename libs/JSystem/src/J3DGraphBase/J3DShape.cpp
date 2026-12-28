@@ -151,6 +151,14 @@ static void J3DLoadArrayBasePtr(GXAttr attr, void* data) {
 }
 #endif
 
+void J3DShape::callVcdVatCmd() const {
+#if TARGET_VITA
+    GXCallDisplayList(mVcdVatCmd, mVcdVatSize);
+#else
+    GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
+#endif
+}
+
 void J3DShape::loadVtxArray() const {
 #if TARGET_VITA
     const bool computed = j3dSys.getVtxPos() != mVertexData->getVtxPosArray() ||
@@ -160,7 +168,7 @@ void J3DShape::loadVtxArray() const {
     static bool sComputedArrays = false;
     if (!computed && sComputedArrays) {
         // Those of another model with the same shape are still there
-        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
+        callVcdVatCmd();
     }
     sComputedArrays = computed;
 #endif
@@ -197,6 +205,18 @@ bool J3DShape::isSameVcdVatCmd(J3DShape* other) {
 
     return true;
 }
+
+#if TARGET_VITA
+static bool isIndexed(const GXVtxDescList* desc, GXAttr attr) {
+    for (; desc->attr != GX_VA_NULL; desc++) {
+        const GXAttr array = desc->attr == GX_VA_NBT ? GX_VA_NRM : GXAttr(desc->attr);
+        if (array == attr && (desc->type == GX_INDEX8 || desc->type == GX_INDEX16)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 void J3DShape::makeVtxArrayCmd() {
     GXVtxAttrFmtList* vtxAttr = mVertexData->getVtxAttrFmtList();
@@ -273,6 +293,10 @@ void J3DShape::makeVtxArrayCmd() {
         GXAttr attr = GXAttr(i + GX_VA_POS);
         if (array[i] != nullptr)
             GDSetArraySized(attr, array[i], mVertexData->getVtxArrByteSize(attr), mVertexData->getVtxArrStride(attr), true);
+#if TARGET_VITA
+        else if (!isIndexed(mVtxDesc, attr))
+            continue;  // nobody reads it
+#endif
         else
             GDSetArraySized(attr, nullptr, 0, mVertexData->getVtxArrStride(attr), true);
     }
@@ -297,6 +321,9 @@ void J3DShape::makeVcdVatCmd() {
     makeVtxArrayCmd();
     J3DGDSetVtxAttrFmtv(GX_VTXFMT0, mVertexData->getVtxAttrFmtList(), mHasNBT);
     GDPadCurr32();
+#if TARGET_VITA
+    mVcdVatSize = u32(gdl_obj.ptr - gdl_obj.start);
+#endif
     GDFlushCurrToMem();
     GDSetCurrent(NULL);
     OSEnableScheduler();
@@ -311,7 +338,7 @@ void J3DShape::loadCurrentMtx() const {
 
 void J3DShape::loadPreDrawSetting() const {
     if (sOldVcdVatCmd != mVcdVatCmd) {
-        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
+        callVcdVatCmd();
         sOldVcdVatCmd = mVcdVatCmd;
     }
 
@@ -334,7 +361,7 @@ void J3DShape::setArrayAndBindPipeline() const {
 void J3DShape::drawFast() const {
     ZoneScoped;
     if (sOldVcdVatCmd != mVcdVatCmd) {
-        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
+        callVcdVatCmd();
         sOldVcdVatCmd = mVcdVatCmd;
     }
 
@@ -381,7 +408,7 @@ void J3DShape::simpleDraw() const {
 
 void J3DShape::simpleDrawCache() const {
     if (sOldVcdVatCmd != mVcdVatCmd) {
-        GXCallDisplayList(mVcdVatCmd, kVcdVatDLSize);
+        callVcdVatCmd();
         sOldVcdVatCmd = mVcdVatCmd;
     }
 

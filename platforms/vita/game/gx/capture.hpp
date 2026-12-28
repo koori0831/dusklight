@@ -6,7 +6,9 @@
 #include <psp2/gxm.h>
 
 #include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace vita::gx {
 
@@ -21,6 +23,16 @@ struct CapturedDraw {
     uint32_t vertexBytes, stride;
     const uint16_t* indices;
     uint32_t indexCount;
+};
+
+/** A quad over a whole target with a program of ours. */
+struct CapturedEffect {
+    const void* pixels;
+    uint32_t width, height;
+    std::span<const SceGxmTexture> textures;
+    std::span<const float> numbers;
+    std::string_view body;
+    const SceGxmBlendInfo* blend;
 };
 
 #ifdef VITA_CAPTURE
@@ -39,6 +51,7 @@ void capture_clear(const int32_t (&rect)[4], uint32_t mask, bool depth, const fl
 void capture_background(float depthValue) noexcept;
 void capture_copy(const void* source, const void* target, uint32_t width, uint32_t height, const float (&uv)[4],
                   const std::string& expression, bool fromDepth, bool smooth) noexcept;
+void capture_effect(const CapturedEffect& effect) noexcept;
 /** Forgets attributes, uniforms and textures. Those that follow count for all draws up to the next call. */
 void capture_state() noexcept;
 void capture_attribute(const char* name, uint32_t offset, uint32_t components, uint32_t kind) noexcept;
@@ -58,6 +71,7 @@ inline void capture_view(float, float, float, float, float, float, const int32_t
 inline void capture_clear(const int32_t (&)[4], uint32_t, bool, const float (&)[4], float) noexcept {}
 inline void capture_background(float) noexcept {}
 inline void capture_copy(const void*, const void*, uint32_t, uint32_t, const float (&)[4], const std::string&, bool, bool) noexcept {}
+inline void capture_effect(const CapturedEffect&) noexcept {}
 inline void capture_state() noexcept {}
 inline void capture_attribute(const char*, uint32_t, uint32_t, uint32_t) noexcept {}
 inline void capture_uniform(const std::string&, const float*, uint32_t) noexcept {}

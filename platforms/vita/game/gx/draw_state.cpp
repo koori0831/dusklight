@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "device.hpp"
 #include "gx/gx.hpp"
 
 namespace vita::gx {
@@ -316,12 +317,28 @@ uint8_t wide_registers() {
 
 }  // namespace
 
+/**
+ * A draw that leaves the alpha of the target alone makes the GPU read the target and shade all that lies behind other
+ * things, too. Nearly all of the 3D picture is drawn like that. Where the alpha is known it is written once more instead.
+ */
+static bool keeps_known_alpha(float& alpha) {
+    const bool replaces = g_gxState.blendMode == GX_BM_NONE ||
+                          (g_gxState.blendMode == GX_BM_BLEND && g_gxState.blendFacSrc == GX_BL_ONE && g_gxState.blendFacDst == GX_BL_ZERO);
+    if (!replaces || !g_gxState.colorUpdate || g_gxState.alphaUpdate || !efb_has_alpha(g_gxState.pixelFmt)) {
+        return false;
+    }
+    const std::optional<float> known = even_alpha();
+    alpha = known.value_or(0);
+    return known.has_value();
+}
+
 void build_fragment_state(DrawState& state) noexcept {
     state.unitCount = state.coordCount = state.alphaRead = 0;
     FragmentKey& k = state.fragment;
     k = {};
 
     const bool hasAlpha = efb_has_alpha(g_gxState.pixelFmt) && g_gxState.alphaUpdate;
+    state.keepsAlpha = keeps_known_alpha(state.alpha);
     state.writesColor = g_gxState.colorUpdate || hasAlpha;
     const AlphaCompare& test = g_gxState.alphaCompare;
     const bool tests = bool(test);
@@ -352,7 +369,7 @@ void build_fragment_state(DrawState& state) noexcept {
     if (state.writesColor) {
         k.fog = uint8_t(uint32_t(g_gxState.fog.type) & 7);
         k.fogCoord = k.fog == 0 ? 0 : state.coordCount < MaxCoords ? 7 : 8;
-        k.constantAlpha = hasAlpha && g_gxState.dstAlpha != UINT32_MAX;
+        k.constantAlpha = state.keepsAlpha || (hasAlpha && g_gxState.dstAlpha != UINT32_MAX);
     }
 }
 
@@ -551,7 +568,7 @@ const float* uniform_values(const UniformUse& use, const DrawState& state, Unifo
         }
         return scratch;
     case Uniform::ConstantAlpha:
-        scratch[0] = scratch[1] = scratch[2] = scratch[3] = float(g_gxState.dstAlpha & 255) / 255;
+        scratch[0] = scratch[1] = scratch[2] = scratch[3] = state.keepsAlpha ? state.alpha : float(g_gxState.dstAlpha & 255) / 255;
         return scratch;
     }
     std::memset(scratch, 0, sizeof scratch);
