@@ -27,8 +27,12 @@ inline uintptr_t this_thread() noexcept {
  */
 class RecursiveMutex {
 public:
-    RecursiveMutex() : m_turn(sceKernelCreateSema("mutex", 0, 0, 0x7FFF, nullptr)) {}
-    ~RecursiveMutex() { sceKernelDeleteSema(m_turn); }
+    RecursiveMutex() = default;
+    ~RecursiveMutex() {
+        if (const SceUID semaphore = m_turn.load(std::memory_order_relaxed)) {
+            sceKernelDeleteSema(semaphore);
+        }
+    }
     RecursiveMutex(const RecursiveMutex&) = delete;
     RecursiveMutex& operator=(const RecursiveMutex&) = delete;
 
@@ -36,7 +40,7 @@ public:
         const uintptr_t self = this_thread();
         if (m_owner.load(std::memory_order_relaxed) != self) {
             if (m_threads.fetch_add(1, std::memory_order_acquire) != 0) {
-                sceKernelWaitSema(m_turn, 1, nullptr);
+                sceKernelWaitSema(turn(), 1, nullptr);
             }
             m_owner.store(self, std::memory_order_relaxed);
         }
@@ -60,17 +64,33 @@ public:
         if (--m_depth == 0) {
             m_owner.store(0, std::memory_order_relaxed);
             if (m_threads.fetch_sub(1, std::memory_order_release) > 1) {
-                sceKernelSignalSema(m_turn, 1);
+                sceKernelSignalSema(turn(), 1);
             }
         }
     }
 
 private:
+    /**
+     * The semaphore that threads wait at. It is made when two threads meet for the first time: the game
+     * has thousands of heaps with a mutex each, and hardly any of them is ever used by two threads.
+     */
+    SceUID turn() noexcept {
+        SceUID semaphore = m_turn.load(std::memory_order_acquire);
+        if (semaphore == 0) {
+            const SceUID made = sceKernelCreateSema("mutex", 0, 0, 0x7FFF, nullptr);
+            if (m_turn.compare_exchange_strong(semaphore, made, std::memory_order_acq_rel)) {
+                return made;
+            }
+            sceKernelDeleteSema(made);
+        }
+        return semaphore;
+    }
+
     /** Threads that have the mutex or wait for it. */
     std::atomic<int> m_threads{0};
     std::atomic<uintptr_t> m_owner{0};
     int m_depth = 0;
-    SceUID m_turn;
+    std::atomic<SceUID> m_turn{0};
 };
 
 struct ThreadVariables {

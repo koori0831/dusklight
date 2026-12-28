@@ -43,17 +43,26 @@ static std::unordered_map<OSMutex*, std::unique_ptr<PCMutexData>>& GetMutexMap()
 #if TARGET_VITA
 static PCMutexData& FindMutexData(OSMutex* mutex);
 
-// Nothing else uses the links of a mutex here, so they remember where its data is. The second one
-// tells this from what was in the memory before.
-static PCMutexData& GetMutexData(OSMutex* mutex) {
-    const auto next = reinterpret_cast<uintptr_t>(mutex->link.next);
-    if (next != 0 && reinterpret_cast<uintptr_t>(mutex->link.prev) == ~next) {
-        return *reinterpret_cast<PCMutexData*>(next);
-    }
+// Nothing else uses the links of a mutex here, so they remember where its data is. The second one is
+// a check over the data and the mutex: memory that was never written, or that holds a copy of another
+// mutex, must not pass for a link.
+static OSMutex* LinkCheck(const OSMutex* mutex, uintptr_t data) {
+    return reinterpret_cast<OSMutex*>(~data ^ reinterpret_cast<uintptr_t>(mutex));
+}
+
+static PCMutexData& LinkMutexData(OSMutex* mutex) {
     PCMutexData& data = FindMutexData(mutex);
     mutex->link.next = reinterpret_cast<OSMutex*>(&data);
-    mutex->link.prev = reinterpret_cast<OSMutex*>(~reinterpret_cast<uintptr_t>(&data));
+    mutex->link.prev = LinkCheck(mutex, reinterpret_cast<uintptr_t>(&data));
     return data;
+}
+
+static PCMutexData& GetMutexData(OSMutex* mutex) {
+    const auto next = reinterpret_cast<uintptr_t>(mutex->link.next);
+    if (next != 0 && mutex->link.prev == LinkCheck(mutex, next)) {
+        return *reinterpret_cast<PCMutexData*>(next);
+    }
+    return LinkMutexData(mutex);
 }
 
 static PCMutexData& FindMutexData(OSMutex* mutex) {
@@ -121,7 +130,11 @@ void OSInitMutex(OSMutex* mutex) {
     mutex->count  = 0;
 
     // Create/reset side-table entry
+#if TARGET_VITA
+    LinkMutexData(mutex);
+#else
     GetMutexData(mutex);
+#endif
 }
 
 void OSLockMutex(OSMutex* mutex) {

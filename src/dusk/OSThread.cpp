@@ -138,6 +138,10 @@ static OSSwitchThreadCallback sSwitchThreadCallback = nullptr;
 
 // Thread entry wrapper - runs on the new std::thread
 static void ThreadEntryWrapper(OSThread* thread, PCThreadData* data) {
+#if TARGET_VITA
+    // What a thread that ended some other way left behind is not for this one
+    vita::thread_variables() = {};
+#endif
     // Set thread-local pointer
     tls_currentThread = thread;
 
