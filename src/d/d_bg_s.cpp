@@ -149,6 +149,35 @@ void cBgS_ChkElm::Release() {
 
 static int l_SetCounter;
 
+#if TARGET_VITA
+#include <array>
+#include <bit>
+
+/** Bits of the elements in use. The checks go through all elements thousands of times a frame, and few of them are used. */
+static std::array<u32, 0x100 / 32> l_UsedElements;
+
+static void setElementUsed(int i, bool used) {
+    const u32 bit = 1u << i % 32;
+    l_UsedElements[i / 32] = used ? l_UsedElements[i / 32] | bit : l_UsedElements[i / 32] & ~bit;
+}
+
+/** The first used element from `i` on, 0x100 if there is none. */
+static inline int nextUsedElement(int i) {
+    for (u32 word = i / 32, passed = i % 32; word < l_UsedElements.size(); word++, passed = 0) {
+        if (const u32 left = l_UsedElements[word] >> passed << passed; left != 0) {
+            return word * 32 + std::countr_zero(left);
+        }
+    }
+    return 0x100;
+}
+
+#define FOR_EACH_USED_ELEMENT(i, elm) \
+    for (int i = nextUsedElement(0); i < 0x100 && (elm = &m_chk_element[i], true); i = nextUsedElement(i + 1))
+#else
+#define FOR_EACH_USED_ELEMENT(i, elm) \
+    for (int i = 0; i < 0x100 && (elm = &m_chk_element[i], true); i++)
+#endif
+
 bool cBgS::Regist(dBgW_Base* pbgw, fpc_ProcID actor_id, void* pactor) {
     if (pbgw == NULL) {
         // "cBgS::Regist() data is Null"
@@ -181,6 +210,9 @@ bool cBgS::Regist(dBgW_Base* pbgw, fpc_ProcID actor_id, void* pactor) {
         if (!m_chk_element[i].ChkUsed()) {
             m_chk_element[i].Regist2(pbgw, actor_id, pactor);
             pbgw->Regist(i);
+#if TARGET_VITA
+            setElementUsed(i, true);
+#endif
 
             l_SetCounter = i + 1;
             if (l_SetCounter >= 0x100) {
@@ -217,6 +249,9 @@ bool cBgS::Release(dBgW_Base* pbgw) {
         #endif
 
         m_chk_element[id].Release();
+#if TARGET_VITA
+        setElementUsed(id, false);
+#endif
         pbgw->Release();
     } else {
         #if DEBUG
@@ -255,6 +290,9 @@ void cBgS::Ct() {
     for (int i = 0; i < 0x100; i++) {
         m_chk_element[i].Init();
     }
+#if TARGET_VITA
+    l_UsedElements = {};
+#endif
 
     #if DEBUG
     lbl_8074C7F8 = 0;
@@ -275,6 +313,9 @@ void cBgS::Dt() {
     for (int i = 0; i < 0x100; i++) {
         m_chk_element[i].Init();
     }
+#if TARGET_VITA
+    l_UsedElements = {};
+#endif
 }
 
 bool cBgS::LineCross(cBgS_LinChk* plinchk) {
@@ -282,15 +323,14 @@ bool cBgS::LineCross(cBgS_LinChk* plinchk) {
     plinchk->ClrHit();
     plinchk->PreCalc();
 
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < 0x100; i++) {
+    cBgS_ChkElm* elm;
+    FOR_EACH_USED_ELEMENT(i, elm) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady() &&
             !plinchk->ChkSameActorPid(elm->m_actor_id) && elm->m_bgw_base_ptr->LineCheck(plinchk))
         {
             plinchk->SetActorInfo(i, elm->m_bgw_base_ptr, elm->m_actor_id);
             plinchk->SetHit();
         }
-        elm++;
     }
 
     return plinchk->ChkHit();
@@ -301,14 +341,13 @@ f32 cBgS::GroundCross(cBgS_GndChk* pgndchk) {
     pgndchk->ClearPi();
     pgndchk->PreCheck();
 
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < 0x100; i++) {
+    cBgS_ChkElm* elm;
+    FOR_EACH_USED_ELEMENT(i, elm) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady() &&
             !pgndchk->ChkSameActorPid(elm->m_actor_id) && elm->m_bgw_base_ptr->GroundCross(pgndchk))
         {
             pgndchk->SetActorInfo(i, elm->m_bgw_base_ptr, elm->m_actor_id);
         }
-        elm++;
     }
 
     return pgndchk->GetNowY();
@@ -433,12 +472,11 @@ bool cBgS::GetTriPnt(const cBgS_PolyInfo& polyinfo, cXyz* ppnt0, cXyz* ppnt1, cX
 void cBgS::Draw() {}
 
 void cBgS::ShdwDraw(cBgS_ShdwDraw* pshdw) {
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < 0x100; i++) {
+    cBgS_ChkElm* elm;
+    FOR_EACH_USED_ELEMENT(i, elm) {
         if (elm->ChkUsed()) {
             elm->m_bgw_base_ptr->ShdwDraw(pshdw);
         }
-        elm++;
     }
 }
 
@@ -527,13 +565,12 @@ void dBgS::ClrMoveFlag() {
 }
 
 void dBgS::Move() {
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < 0x100; i++) {
+    cBgS_ChkElm* elm;
+    FOR_EACH_USED_ELEMENT(i, elm) {
         if (elm->ChkUsed()) {
             fopAc_ac_c* bgw_actor = elm->m_actor_ptr;
             elm->m_bgw_base_ptr->CalcDiffShapeAngleY(bgw_actor->shape_angle.y);
         }
-        elm++;
     }
 
     #if DEBUG
@@ -805,12 +842,11 @@ void dBgS::CaptPoly(dBgS_CaptPoly& capt) {
         }
         #endif
 
-        cBgS_ChkElm* elm = m_chk_element;
-        for (int i = 0; i < 0x100; i++) {
+        cBgS_ChkElm* elm;
+        FOR_EACH_USED_ELEMENT(i, elm) {
             if (elm->ChkUsed()) {
                 elm->m_bgw_base_ptr->CaptPoly(capt);
             }
-            elm++;
         }
 
         #if DEBUG
@@ -1188,9 +1224,8 @@ void dBgS::WallCorrect(dBgS_Acch* pacch) {
     pacch->CalcMovePosWork();
 
     for (int i = 0; i < 3; i++) {
-        cBgS_ChkElm* elm = m_chk_element;
-
-        for (int j = 0; j < 0x100; j++) {
+        cBgS_ChkElm* elm;
+        FOR_EACH_USED_ELEMENT(j, elm) {
             if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady()) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
 
@@ -1201,7 +1236,6 @@ void dBgS::WallCorrect(dBgS_Acch* pacch) {
                     }
                 }
             }
-            elm++;
         }
     }
 
@@ -1232,9 +1266,8 @@ void dBgS::WallCorrectSort(dBgS_Acch* pacch) {
     pacch->CalcMovePosWork();
 
     for (int i = 0; i < 3; i++) {
-        cBgS_ChkElm* elm = m_chk_element;
-
-        for (int j = 0; j < 0x100; j++) {
+        cBgS_ChkElm* elm;
+        FOR_EACH_USED_ELEMENT(j, elm) {
             if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady()) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
 
@@ -1245,7 +1278,6 @@ void dBgS::WallCorrectSort(dBgS_Acch* pacch) {
                     }
                 }
             }
-            elm++;
         }
     }
 
@@ -1274,8 +1306,8 @@ f32 dBgS::RoofChk(dBgS_RoofChk* proof) {
 
     proof->Init();
 
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < 0x100; i++) {
+    cBgS_ChkElm* elm;
+    FOR_EACH_USED_ELEMENT(i, elm) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady()) {
             if (!proof->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1285,7 +1317,6 @@ f32 dBgS::RoofChk(dBgS_RoofChk* proof) {
                 }
             }
         }
-        elm++;
     }
 
     #if DEBUG
@@ -1316,8 +1347,8 @@ bool dBgS::SplGrpChk(dBgS_SplGrpChk* pspl) {
     bool ret = false;
     pspl->Init();
 
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < 0x100; i++) {
+    cBgS_ChkElm* elm;
+    FOR_EACH_USED_ELEMENT(i, elm) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady()) {
             if (!pspl->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1331,7 +1362,6 @@ bool dBgS::SplGrpChk(dBgS_SplGrpChk* pspl) {
                 }
             }
         }
-        elm++;
     }
 
     #if DEBUG
@@ -1366,8 +1396,8 @@ bool dBgS::SphChk(dBgS_SphChk* psphchk, void* param_1) {
     bool ret = false;
     psphchk->Init();
 
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < 0x100; i++) {
+    cBgS_ChkElm* elm;
+    FOR_EACH_USED_ELEMENT(i, elm) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady()) {
             if (!psphchk->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1378,7 +1408,6 @@ bool dBgS::SphChk(dBgS_SphChk* psphchk, void* param_1) {
                 }
             }
         }
-        elm++;
     }
 
     #if DEBUG

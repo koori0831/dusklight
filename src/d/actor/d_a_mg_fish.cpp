@@ -140,7 +140,18 @@ static s32 pl_check(mg_fish_class* i_this, f32 speed) {
         return 1;
     }
 
+#if TARGET_VITA
+    // Every fish asks for the same one, once in every step.
+    static u32 searched = ~0u;
+    static fopAc_ac_c* hitFish;
+    if (searched != g_Counter.mCounter0) {
+        searched = g_Counter.mCounter0;
+        hitFish = (fopAc_ac_c*)SEARCH_NAMED(fpcNm_MG_FISH_e, s_hitfish_sub, i_this);
+    }
+    fopAc_ac_c* actor = hitFish;
+#else
     fopAc_ac_c* actor = (fopAc_ac_c*)SEARCH_NAMED(fpcNm_MG_FISH_e, s_hitfish_sub, i_this);
+#endif
     if (actor != NULL) {
         if ((actor->current.pos - i_this->actor.current.pos).abs() < speed) {
             return 3;
