@@ -536,6 +536,13 @@ static int fopAc_Create(void* i_this) {
         }
     }
 
+#if TARGET_VITA
+    // Data that is still in memory from the room before can let an enemy be ready before Link. Many look for him already here.
+    if (actor->group == fopAc_ENEMY_e && dComIfGp_getPlayer(0) == NULL) {
+        return cPhs_INIT_e;
+    }
+#endif
+
     #if DEBUG
     {
     print_error_check_c error_check(actor, print_error_check_c::sCREATE);

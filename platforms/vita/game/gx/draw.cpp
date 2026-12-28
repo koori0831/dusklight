@@ -13,6 +13,7 @@
 #include <xxhash.h>
 
 #include "capture.hpp"
+#include "command_reader.hpp"
 #include "copy.hpp"
 #include "device.hpp"
 #include "draw_state.hpp"
@@ -20,6 +21,7 @@
 #include "gx/gx.hpp"
 #include "gfx/recording.hpp"
 #include "internal.hpp"
+#include "leaves.hpp"
 #include "mesh.hpp"
 #include "shader_cache.hpp"
 #include "shader_list.hpp"
@@ -742,6 +744,44 @@ bool draw_shape(const ShapeList& list) noexcept {
     s_counts.meshes++;
     s_counts.meshIndices += mesh->indexCount;
     return true;
+}
+
+void draw_leaves(const LeafCall& call) noexcept {
+    s_counts.draws++;
+    if (call.count == 0 || !bring_state(false)) {
+        return;
+    }
+    const Working working(Work::Vertices);
+    static LeafMold s_mold;
+    const VertexLayout& layout = s_batch.vertexShader->layout;
+    prepare_decoder(GX_VTXFMT1);
+    s_mold.prepare(call, s_decoder, layout, vertex_size(GX_VTXFMT1));
+    const uint32_t vertices = s_mold.vertices(), indices = uint32_t(s_mold.indices().size());
+    if (vertices == 0) {
+        return;
+    }
+    constexpr uint32_t Piece = 16384;  // vertices that need memory without a gap
+    const uint32_t most = Piece / vertices;
+    for (uint32_t first = 0; first < call.count; first += most) {
+        const uint32_t count = std::min(most, call.count - first);
+        uint8_t* const memory = add_vertices(count * vertices);
+        if (memory == nullptr) {
+            return;
+        }
+        s_mold.write(call, first, count, memory);
+        std::vector<uint16_t>& out = s_batch.indices;
+        const size_t start = out.size();
+        out.resize(start + count * indices);
+        uint16_t* to = out.data() + start;
+        for (uint32_t leaf = 0; leaf < count; leaf++) {
+            const uint32_t base = s_batch.vertexCount + leaf * vertices;
+            for (const uint16_t index : s_mold.indices()) {
+                *to++ = uint16_t(base + index);
+            }
+        }
+        s_batch.vertexCount += count * vertices;
+        s_counts.vertices += count * vertices;
+    }
 }
 
 void flush_draws() noexcept {

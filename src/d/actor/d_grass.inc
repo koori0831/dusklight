@@ -12,6 +12,7 @@
 #include "f_op/f_op_camera_mng.h"
 
 #if TARGET_VITA
+#include <optional>
 #include <vita/quick_gx.hpp>
 #endif
 
@@ -620,7 +621,12 @@ static MtxP get_model_mtx(Mtx modelMtx, Mtx storage) {
     return storage;
 }
 
-#if !TARGET_VITA
+#if TARGET_VITA
+/** The leaves of a batch stay in the world: the GPU brings them in front of the camera. */
+static MtxP get_world_mtx(Mtx modelMtx, Mtx storage) {
+    return dusk::interp::lookup_replacement(modelMtx, storage) ? storage : modelMtx;
+}
+#else
 static void transform_positions(
     const batch::LeafTemplate& tpl, const Vec* posArray, const Mtx mtx, Vec* xfPos) {
     for (u32 i = 0; i < tpl.posRefCount; i++) {
@@ -628,22 +634,16 @@ static void transform_positions(
         MTXMultVec(mtx, &posArray[idx], &xfPos[idx]);
     }
 }
-#endif
 
 static void split_batch(u32& emitted, u32 vtxCount) {
-#if TARGET_VITA
-    // The renderer needs the memory for the vertices of a batch in one piece.
-    constexpr u32 MaxVertices = 0x2FFF;
-#else
-    constexpr u32 MaxVertices = 0xFFFF;
-#endif
-    if (emitted + vtxCount > MaxVertices) {
+    if (emitted + vtxCount > 0xFFFF) {
         GXEnd();
         GXBegin(GX_TRIANGLES, GX_VTXFMT1, GX_AUTO);
         emitted = 0;
     }
     emitted += vtxCount;
 }
+#endif
 
 static GXColor blade_amb_color(const dGrass_data_c* blade, const dKy_tevstr_c* tevstr) {
     GXColor amb;
@@ -786,13 +786,11 @@ void dGrass_packet_c::draw() {
     }
 #endif
 
-#if TARGET_VITA
-    static vita::PlacedLeaf placed;
-#else
+#if !TARGET_VITA
     static Vec xfPos[256];
-#endif
     Mtx identity;
     PSMTXIdentity(identity);
+#endif
 
     for (int i = 0; i < 64; i++) {
         dGrass_data_c* first = m_room[i].getData();
@@ -859,7 +857,11 @@ void dGrass_packet_c::draw() {
         dKy_setLight_nowroom_grass(tevstr->room_no, 0.0f);
 
         GXSetVtxDescv(l_batchVtxDescList);
+#if TARGET_VITA
+        GXLoadPosMtxImm(j3dSys.getViewMtx(), GX_PNMTX0);
+#else
         GXLoadPosMtxImm(identity, GX_PNMTX0);
+#endif
         GXLoadNrmMtxImm(j3dSys.getViewMtx(), 0);
 
         // buckets: (kusa05 vs tengusa) x (standing vs cut)
@@ -871,7 +873,11 @@ void dGrass_packet_c::draw() {
                 cut ? mTplKusa9qCut : (kusaTex ? mTplKusa9q : mTplTengusa);
 
             bool open = false;
+#if TARGET_VITA
+            std::optional<vita::LeafBatch> leaves;
+#else
             u32 emitted = 0;
+#endif
             for (dGrass_data_c* blade = first; blade != NULL; blade = blade->mp_next) {
                 if (!dusk::getSettings().game.noActorDistanceCull && cLib_checkBit<u8>(blade->field_0x01, 2)) {
                     continue;  // clipped
@@ -907,25 +913,29 @@ void dGrass_packet_c::draw() {
                                   GX_DF_CLAMP, GX_AF_SPOT);
                     reg1.a = cut ? 0 : shine;
                     GFSetTevColorS10(GX_TEVREG1, reg1);
+#if TARGET_VITA
+                    leaves.emplace(tpl, mp_pos, mp_colors);
+#else
                     GXBegin(GX_TRIANGLES, GX_VTXFMT1, GX_AUTO);
+#endif
                     open = true;
                 }
 
-                split_batch(emitted, tpl.vtxCount);
-
                 Mtx interpMtx;
-                MtxP mtx = get_model_mtx(blade->m_modelMtx, interpMtx);
 #if TARGET_VITA
-                vita::place_leaf(tpl, mp_pos, mtx, placed);
-                vita::draw_grass_blade(tpl, placed, mp_colors, blade_amb_color(blade, tevstr));
+                leaves->add(get_world_mtx(blade->m_modelMtx, interpMtx), blade_amb_color(blade, tevstr));
 #else
+                MtxP mtx = get_model_mtx(blade->m_modelMtx, interpMtx);
+                split_batch(emitted, tpl.vtxCount);
                 transform_positions(tpl, mp_pos, mtx, xfPos);
                 blade_emit(tpl, xfPos, mp_colors, blade_amb_color(blade, tevstr));
 #endif
             }
+#if !TARGET_VITA
             if (open) {
                 GXEnd();
             }
+#endif
         }
 
         // regrowing blades have per-blade TEVREG2 alpha

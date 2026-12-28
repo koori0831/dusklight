@@ -75,6 +75,8 @@ lies behind other things only if a draw replaces all four channels.
 
 Most of what the game sends to the GPU changes nothing. `game/gx/command_reader.cpp` passes over it. Searches for an
 actor go through a compact list instead of the actors themselves (`game/system/process_list.cpp`).
+Of grass and flowers the game sends only the place and the color of each one: the drawing thread makes their
+triangles (`game/gx/leaves.cpp`).
 
 The JPEG hardware decodes the pictures of movies (`game/system/movie.cpp`).
 

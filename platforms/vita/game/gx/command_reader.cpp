@@ -22,6 +22,7 @@
 #include "gx/regs.hpp"
 #include "gx/texture.hpp"
 #include "internal.hpp"
+#include "leaves.hpp"
 #include "mesh.hpp"
 #include "texture_cache.hpp"
 
@@ -259,6 +260,16 @@ void readAurora(ByteReader& reader) noexcept {
         flush_draws();
         set_backdrop(reader.read<uint8_t>() != 0);
         break;
+    case LeavesCommand: {
+        LeafCall call{};
+        call.shape = reinterpret_cast<const batch::LeafTemplate*>(uintptr_t(reader.read<uint32_t>()));
+        call.positions = reinterpret_cast<const Vec*>(uintptr_t(reader.read<uint32_t>()));
+        call.alphas = reinterpret_cast<const GXColor*>(uintptr_t(reader.read<uint32_t>()));
+        call.count = reader.read<uint32_t>();
+        call.leaves = reader.take(call.count * sizeof(Leaf)).data();
+        draw_leaves(call);
+        break;
+    }
     case LateCopyCommand:
         let_copy_wait();
         break;

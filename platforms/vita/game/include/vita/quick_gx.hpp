@@ -1,7 +1,6 @@
 #pragma once
 /**
- * Short ways to write what the game writes most: matrices, and the vertices of grass and flowers.
- * The bytes are those that the calls of GX for each number would write.
+ * Short ways to write what the game writes most: matrices, and grass and flowers.
  */
 #include <dolphin/gx.h>
 #include <dolphin/mtx.h>
@@ -38,15 +37,19 @@ private:
     u32 mStart = 0;
 };
 
-/** The positions that a template of leaves uses, moved to their place. */
-struct PlacedLeaf {
-    u8 positions[256][16];  // in the byte order of the commands, with four bytes that mean nothing
-};
-void place_leaf(const batch::LeafTemplate& leaf, const Vec* positions, const Mtx matrix, PlacedLeaf& out);
+/** Grass and flowers: a few triangles at many places, in one draw. No other commands may come before the end of it. */
+class LeafBatch {
+public:
+    /** The colors of the vertices take their alpha from `alphas`, or it is null and the color comes beside that of the shape. */
+    LeafBatch(const batch::LeafTemplate& shape, const Vec* positions, const GXColor* alphas);
+    ~LeafBatch();
+    LeafBatch(const LeafBatch&) = delete;
+    LeafBatch& operator=(const LeafBatch&) = delete;
 
-/** Vertices of a position, the index of a normal, a color, and the index of a texture coordinate. The alpha comes from `colors`. */
-void draw_grass_blade(const batch::LeafTemplate& leaf, const PlacedLeaf& placed, const GXColor* colors, GXColor color);
-/** The same with the index of a color before the color, which has its own alpha. */
-void draw_flower(const batch::LeafTemplate& leaf, const PlacedLeaf& placed, GXColor color);
+    void add(const Mtx matrix, GXColor color);
+
+private:
+    u32 mCount = 0, mCountAt = 0;
+};
 
 }  // namespace vita

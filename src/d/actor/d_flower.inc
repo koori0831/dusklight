@@ -6,6 +6,7 @@
 #include "SSystem/SComponent/c_counter.h"
 
 #if TARGET_VITA
+#include <optional>
 #include <vita/quick_gx.hpp>
 #endif
 
@@ -905,13 +906,11 @@ void dFlower_packet_c::draw() {
         {GX_VA_TEX0, GX_INDEX8},
         {GX_VA_NULL, GX_NONE},
     };
-#if TARGET_VITA
-    static vita::PlacedLeaf placed;
-#else
+#if !TARGET_VITA
     static Vec xfPos[256];
-#endif
     Mtx identity;
     MTXIdentity(identity);
+#endif
 
     // --- hana00 ---
     for (int i = 0; i < 64; i++) {
@@ -953,15 +952,23 @@ void dFlower_packet_c::draw() {
                                           (GX_LIGHT1 | GX_LIGHT2 | GX_LIGHT3 | GX_LIGHT4 |
                                               GX_LIGHT5 | GX_LIGHT6 | GX_LIGHT7));
         GXSetVtxDescv(vtxDescList);
+#if TARGET_VITA
+        GXLoadPosMtxImm(j3dSys.getViewMtx(), GX_PNMTX0);
+#else
         GXLoadPosMtxImm(identity, GX_PNMTX0);
+#endif
         GXLoadNrmMtxImm(j3dSys.getViewMtx(), 0);
 
         for (int bucket = 0; bucket < 2; bucket++) {
             const bool cut = bucket != 0;
             const batch::LeafTemplate& tpl = cut ? mTplHana00Cut : mTplHana00;
 
+#if TARGET_VITA
+            std::optional<vita::LeafBatch> leaves;
+#else
             bool open = false;
             u32 emitted = 0;
+#endif
             for (dFlower_data_c* flower = first; flower != nullptr; flower = flower->mp_next) {
                 if ((!dusk::getSettings().game.noActorDistanceCull && cLib_checkBit<u8>(flower->m_state, 4)) ||
                     cLib_checkBit<u8>(flower->m_state, 0x40))
@@ -972,25 +979,28 @@ void dFlower_packet_c::draw() {
                     continue;
                 }
 
+                Mtx interpMtx;
+#if TARGET_VITA
+                if (!leaves) {
+                    leaves.emplace(tpl, reinterpret_cast<Vec*>(l_flowerPos), nullptr);
+                }
+                leaves->add(get_world_mtx(flower->m_modelMtx, interpMtx), hana00_amb_color(flower, tevstr));
+#else
+                MtxP mtx = get_model_mtx(flower->m_modelMtx, interpMtx);
                 if (!open) {
                     GXBegin(GX_TRIANGLES, GX_VTXFMT1, GX_AUTO);
                     open = true;
                 }
                 split_batch(emitted, tpl.vtxCount);
-
-                Mtx interpMtx;
-                MtxP mtx = get_model_mtx(flower->m_modelMtx, interpMtx);
-#if TARGET_VITA
-                vita::place_leaf(tpl, reinterpret_cast<Vec*>(l_flowerPos), mtx, placed);
-                vita::draw_flower(tpl, placed, hana00_amb_color(flower, tevstr));
-#else
                 transform_positions(tpl, reinterpret_cast<Vec*>(l_flowerPos), mtx, xfPos);
                 flower_emit(tpl, xfPos, hana00_amb_color(flower, tevstr));
 #endif
             }
+#if !TARGET_VITA
             if (open) {
                 GXEnd();
             }
+#endif
         }
     }
 
@@ -1039,7 +1049,11 @@ void dFlower_packet_c::draw() {
                                           (GX_LIGHT1 | GX_LIGHT2 | GX_LIGHT3 | GX_LIGHT4 |
                                               GX_LIGHT5 | GX_LIGHT6 | GX_LIGHT7));
         GXSetVtxDescv(vtxDescList);
+#if TARGET_VITA
+        GXLoadPosMtxImm(j3dSys.getViewMtx(), GX_PNMTX0);
+#else
         GXLoadPosMtxImm(identity, GX_PNMTX0);
+#endif
         GXLoadNrmMtxImm(j3dSys.getViewMtx(), 0);
 
         const batch::LeafTemplate* const buckets[3] = {
@@ -1047,8 +1061,12 @@ void dFlower_packet_c::draw() {
         for (int bucket = 0; bucket < 3; bucket++) {
             const batch::LeafTemplate& tpl = *buckets[bucket];
 
+#if TARGET_VITA
+            std::optional<vita::LeafBatch> leaves;
+#else
             bool open = false;
             u32 emitted = 0;
+#endif
             int idx = 0;
             for (dFlower_data_c* flower = first; flower != NULL; flower = flower->mp_next, idx++) {
                 if ((!dusk::getSettings().game.noActorDistanceCull && cLib_checkBit<u8>(flower->m_state, 4)) ||
@@ -1063,25 +1081,28 @@ void dFlower_packet_c::draw() {
                     continue;
                 }
 
+                Mtx interpMtx;
+#if TARGET_VITA
+                if (!leaves) {
+                    leaves.emplace(tpl, mp_pos, nullptr);
+                }
+                leaves->add(get_world_mtx(flower->m_modelMtx, interpMtx), hana01_amb_color(idx, tevstr));
+#else
+                MtxP mtx = get_model_mtx(flower->m_modelMtx, interpMtx);
                 if (!open) {
                     GXBegin(GX_TRIANGLES, GX_VTXFMT1, GX_AUTO);
                     open = true;
                 }
                 split_batch(emitted, tpl.vtxCount);
-
-                Mtx interpMtx;
-                MtxP mtx = get_model_mtx(flower->m_modelMtx, interpMtx);
-#if TARGET_VITA
-                vita::place_leaf(tpl, mp_pos, mtx, placed);
-                vita::draw_flower(tpl, placed, hana01_amb_color(idx, tevstr));
-#else
                 transform_positions(tpl, mp_pos, mtx, xfPos);
                 flower_emit(tpl, xfPos, hana01_amb_color(idx, tevstr));
 #endif
             }
+#if !TARGET_VITA
             if (open) {
                 GXEnd();
             }
+#endif
         }
     }
 

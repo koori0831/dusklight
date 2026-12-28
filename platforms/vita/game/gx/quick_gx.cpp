@@ -6,7 +6,9 @@
 #include <vector>
 
 #include "dolphin/gx/__gx.h"
+#include "drawing_thread.hpp"
 #include "gx/fifo.hpp"
+#include "leaves.hpp"
 
 namespace vita {
 namespace {
@@ -28,28 +30,13 @@ void write_header(u8* out, u16 address, u32 numbers) {
 
 uint8x16_t load_swapped(const float* numbers) { return vrev32q_u8(vreinterpretq_u8_f32(vld1q_f32(numbers))); }
 
-/** Room for vertices within GXBegin. The buffer has far more of it than the largest batch needs. */
+/** Room for the data of a command. The buffer has far more of it than the largest one needs. */
 u8* take(u32 bytes) {
     using namespace fifo::detail;
     AURORA_ASSERT(!sInDisplayList && bytes <= sBufferCapacity - sBufferSize, "no room for {} bytes of leaves", bytes);
     u8* const place = sBufferData + sBufferSize;
     sBufferSize += bytes;
     return place;
-}
-
-/** Three words. The core reads and writes them at any address. */
-void copy_position(u8* out, const u8* position) {
-    u32 words[3];
-    std::memcpy(words, position, sizeof words);
-    std::memcpy(out, &words[0], 4);
-    std::memcpy(out + 4, &words[1], 4);
-    std::memcpy(out + 8, &words[2], 4);
-}
-
-u32 packed(GXColor color) {
-    u32 value;
-    std::memcpy(&value, &color, sizeof value);
-    return value;
 }
 
 }  // namespace
@@ -168,49 +155,36 @@ void RecordedCommands::write() const {
     fifo::write_data(mBytes.data(), u32(mBytes.size()));
 }
 
-void place_leaf(const batch::LeafTemplate& leaf, const Vec* positions, const Mtx matrix, PlacedLeaf& out) {
-    // The columns of the matrix.
-    const float32x4x2_t low = vtrnq_f32(vld1q_f32(matrix[0]), vld1q_f32(matrix[1]));
-    const float32x4x2_t high = vtrnq_f32(vld1q_f32(matrix[2]), vdupq_n_f32(0));
-    const float32x4_t x = vcombine_f32(vget_low_f32(low.val[0]), vget_low_f32(high.val[0]));
-    const float32x4_t y = vcombine_f32(vget_low_f32(low.val[1]), vget_low_f32(high.val[1]));
-    const float32x4_t z = vcombine_f32(vget_high_f32(low.val[0]), vget_high_f32(high.val[0]));
-    const float32x4_t origin = vcombine_f32(vget_high_f32(low.val[1]), vget_high_f32(high.val[1]));
-    for (u32 i = 0; i < leaf.posRefCount; i++) {
-        const u8 index = leaf.posRefs[i];
-        const Vec& from = positions[index];
-        float32x4_t to = vmulq_n_f32(x, from.x);
-        to = vmlaq_n_f32(to, y, from.y);
-        to = vmlaq_n_f32(to, z, from.z);
-        to = vaddq_f32(to, origin);
-        vst1q_u8(out.positions[index], vrev32q_u8(vreinterpretq_u8_f32(to)));
+LeafBatch::LeafBatch(const batch::LeafTemplate& shape, const Vec* positions, const GXColor* alphas) {
+    // As GXBegin does
+    if (__gx->dirtyState != 0) {
+        __GXSetDirtyState();
     }
+    if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) {
+        __GXSendFlushPrim();
+    }
+    const auto address = [](const void* data) { return u32(reinterpret_cast<uintptr_t>(data)); };
+    fifo::write_u8(gx::CommandPrefix);
+    fifo::write_u16(gx::LeavesCommand);
+    fifo::write_u32(address(&shape));
+    fifo::write_u32(address(positions));
+    fifo::write_u32(address(alphas));
+    mCountAt = fifo::get_buffer_size();
+    fifo::write_u32(0);
 }
 
-void draw_grass_blade(const batch::LeafTemplate& leaf, const PlacedLeaf& placed, const GXColor* colors, GXColor color) {
-    constexpr u32 Bytes = 12 + 1 + 4 + 1;
-    const u32 rgb = packed(color) & 0xFFFFFF;
-    u8* out = take(leaf.vtxCount * Bytes);
-    for (const batch::LeafTemplate::Vtx* vertex = leaf.vtx; vertex != leaf.vtx + leaf.vtxCount; vertex++, out += Bytes) {
-        copy_position(out, placed.positions[vertex->pos]);
-        out[12] = vertex->nrm;
-        const u32 rgba = rgb | u32(colors[vertex->clr].a) << 24;
-        std::memcpy(out + 13, &rgba, 4);
-        out[17] = vertex->tex;
-    }
+LeafBatch::~LeafBatch() {
+    fifo::patch_u32(mCountAt, mCount);
+    fifo::finish_draw();
 }
 
-void draw_flower(const batch::LeafTemplate& leaf, const PlacedLeaf& placed, GXColor color) {
-    constexpr u32 Bytes = 12 + 1 + 1 + 4 + 1;
-    const u32 rgba = packed(color);
-    u8* out = take(leaf.vtxCount * Bytes);
-    for (const batch::LeafTemplate::Vtx* vertex = leaf.vtx; vertex != leaf.vtx + leaf.vtxCount; vertex++, out += Bytes) {
-        copy_position(out, placed.positions[vertex->pos]);
-        out[12] = vertex->nrm;
-        out[13] = vertex->clr;
-        std::memcpy(out + 14, &rgba, 4);
-        out[18] = vertex->tex;
+void LeafBatch::add(const Mtx matrix, GXColor color) {
+    u8* const out = take(sizeof(gx::Leaf));
+    for (u32 row = 0; row < 3; row++) {
+        vst1q_u8(out + row * 16, vreinterpretq_u8_f32(vld1q_f32(matrix[row])));
     }
+    std::memcpy(out + offsetof(gx::Leaf, color), &color, sizeof color);
+    mCount++;
 }
 
 }  // namespace vita

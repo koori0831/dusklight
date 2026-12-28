@@ -6,6 +6,7 @@
 
 namespace vita::gx {
 
+struct LeafCall;
 struct ShapeList;
 
 struct DrawCall {
@@ -22,6 +23,9 @@ void draw(const DrawCall& call) noexcept;
 
 /** Draws a list of draws from memory of the GPU. False if it cannot: then its commands have to be read. */
 bool draw_shape(const ShapeList& list) noexcept;
+
+/** Grass or flowers, whose vertices have the format GX_VTXFMT1. */
+void draw_leaves(const LeafCall& call) noexcept;
 
 /** Hands the triangles that wait for more of the same state to the GPU. */
 void flush_draws() noexcept;
