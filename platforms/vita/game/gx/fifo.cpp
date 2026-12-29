@@ -155,8 +155,8 @@ void publish() noexcept {
 
 void finish_draw() noexcept { publish(); }
 
-void drain() {
-    publishAll();
+/** Waits until the reader is done with everything that was published. What came later moves to the start of the buffer. */
+static void waitForReader() noexcept {
     const uint32_t target = sPublished.load(std::memory_order_relaxed);
     if (sProcessed.load(std::memory_order_acquire) != target) {
         VITA_ZONE("waits for the drawing");
@@ -170,8 +170,17 @@ void drain() {
         }
         sWriterIdle.fetch_add(uint32_t(sceKernelGetProcessTimeWide() - start), std::memory_order_relaxed);
     }
+    const uint32_t rest = sStreamBase + detail::sBufferSize - target;
+    if (rest != 0) {
+        std::memmove(detail::sBufferData, detail::sBufferData + (target - sStreamBase), rest);
+    }
     sStreamBase = target;
-    detail::sBufferSize = 0;
+    detail::sBufferSize = rest;
+}
+
+void drain() {
+    publishAll();
+    waitForReader();
 }
 
 DrawDoneCallback set_draw_done_callback(DrawDoneCallback callback) noexcept { return sDrawDone.exchange(callback); }
@@ -222,6 +231,10 @@ void run_on_drawing_thread(void (*function)()) noexcept {
 
 void wait_for_drawing_thread() noexcept {
     fifo::drain();
+}
+
+void wait_for_published_commands() noexcept {
+    fifo::waitForReader();
 }
 
 void start_part(const char* name) noexcept {

@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <numeric>
+#include <utility>
 
 #include "../system/counters.hpp"
 #include "../system/log.hpp"
@@ -34,6 +35,7 @@ constexpr size_t MostParts = 14;
 std::atomic<uint32_t> s_idle{0};  // microseconds
 bool s_ready = false;
 uint32_t s_pictures = 0;
+bool s_finished = false;  // whether the drawing thread has been told to finish the picture
 
 // Everything below runs on the drawing thread.
 
@@ -58,6 +60,9 @@ void write_report(uint64_t now) {
     Log.info("{:.1f} ms per frame, the slowest {:.1f}: game {:.1f}, waits for the drawing {:.1f}, idle {:.1f}; GPU {:.1f}", time(all),
              float(s_report.slowest) / 1000, time(rest(all, s_report.gameWaits + s_report.gameIdle)), time(s_report.gameWaits),
              time(s_report.gameIdle), time(std::accumulate(s_report.gpu.begin(), s_report.gpu.end(), uint64_t(0))));
+    const auto [one, two, three, more] = take_refreshes();
+    Log.info("The screen showed {} pictures for two refreshes, {} for one, {} for three and {} for longer. {} were held back", two, one, three, more,
+             take_held_pictures());
     const auto gpu = [&](SceneKind kind) { return time(s_report.gpu[uint32_t(kind)]); };
     Log.info("GPU: {:.1f} ms for the world, {:.1f} for the rest of the picture, {:.1f} for shadows and the map, {:.1f} for copies and effects. The most for one "
              "picture: {:.1f}",
@@ -171,13 +176,20 @@ bool initialize() {
 
 void begin_frame() {
     s_pictures++;
+    s_finished = false;
     run_on_drawing_thread(first_job);
     aurora::gx::fifo::begin_frame();
 }
 
+void finish_picture() noexcept {
+    if (!std::exchange(s_finished, true)) {
+        run_on_drawing_thread(last_job);
+    }
+}
+
 void end_frame() {
     aurora::gx::fifo::end_frame();
-    run_on_drawing_thread(last_job);
+    finish_picture();
 }
 
 uint32_t pictures_begun() noexcept { return s_pictures; }

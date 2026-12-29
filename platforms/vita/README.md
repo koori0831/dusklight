@@ -85,7 +85,7 @@ That is enough for translations. Code and textures of mods do not work yet.
 
 | Core | Thread |
 | --- | --- |
-| 0 | The game. It writes GX commands to a buffer, and meets the drawing thread once a frame, at `GXDrawDone` |
+| 0 | The game. It writes GX commands to a buffer. At the end of each step, the drawing thread has to be done with the picture that was written at its start |
 | 1 | Drawing: reads the commands and talks to SceGxm |
 | 2 | Sound |
 | any | Files, unpacking, and the shader compiler with the lowest priority |

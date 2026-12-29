@@ -35,6 +35,8 @@ void start_drawing_thread();
 void run_on_drawing_thread(void (*function)()) noexcept;
 
 void wait_for_drawing_thread() noexcept;
+/** The same without the latest commands: those that nobody has asked the thread to read yet. */
+void wait_for_published_commands() noexcept;
 
 /** The commands from here on belong to a part of the picture whose time the log gives. Null: not to any. */
 void start_part(const char* name) noexcept;

@@ -23,7 +23,10 @@ bool skips_picture() noexcept;
 void wait_for_step() noexcept;
 
 void begin_picture() noexcept;
+/** Nothing is drawn after this until the next picture. */
 void end_picture() noexcept;
+/** From here on the memory that the last picture was drawn from may change. */
+void wait_until_drawn() noexcept;
 /** What moves in the drawing functions of the game moves by this many steps. One outside of a picture. */
 int steps_to_draw() noexcept;
 
@@ -35,6 +38,9 @@ void slow_down(uint32_t step, uint32_t picture) noexcept;
 
 /** Whether to start the next step at once, instead of when it is due. For tours that are to end soon. */
 void hurry(bool on) noexcept;
+
+/** Whether there is a picture for each step, at 30 a second. */
+bool is_steady() noexcept;
 
 /** Tells the log how fast the game ran. */
 void count_step() noexcept;

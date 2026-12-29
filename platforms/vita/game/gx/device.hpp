@@ -5,6 +5,7 @@
  */
 #include <psp2/gxm.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -52,6 +53,12 @@ void finish_frame() noexcept;
 
 /** Microseconds since the last call that this side waited for the GPU or the display. */
 uint32_t take_gpu_wait_time() noexcept;
+
+/** How many pictures stayed for one refresh of the screen, for two and so on, since the last call. The last number is for longer ones too. */
+constexpr uint32_t MostRefreshes = 4;
+std::array<uint32_t, MostRefreshes> take_refreshes() noexcept;
+/** How many of them were early and had to wait for their refresh. */
+uint32_t take_held_pictures() noexcept;
 
 /** Starts the scene of the current target if there is none. False if nothing can be drawn. */
 bool ensure_scene() noexcept;

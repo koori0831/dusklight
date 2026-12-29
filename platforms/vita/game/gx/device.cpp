@@ -28,6 +28,8 @@
 #include "shader_cache.hpp"
 #include "work_clock.hpp"
 
+#include <vita/pace.hpp>
+
 extern "C" void sceGxmDepthStencilSurfaceSetBackgroundMask(SceGxmDepthStencilSurface* surface, SceBool mask);  // the SDK only has its stub
 
 namespace vita::gx {
@@ -80,10 +82,36 @@ FrameSlot& slot() {
 
 struct DisplayData {
     void* pixels;
+    bool steady;  // whether the game makes a picture for every second refresh of the screen
 };
+std::array<std::atomic<uint32_t>, MostRefreshes> s_refreshes{};
+std::atomic<uint32_t> s_waitingPictures{0}, s_heldPictures{0};
+
+/**
+ * Some pictures are finished just before a refresh of the screen and some just after it. If each came as soon as it could,
+ * they would stay for one refresh and for three in turn, and movements would shake. So a picture that is early waits for
+ * the second refresh, unless the next one is waiting already. When all are early for a while the screen is behind for
+ * nothing, and one of them may come sooner. `veryEarly` is one that was there before the last one was shown.
+ */
+bool has_to_wait(int shown, bool veryEarly) noexcept {
+    constexpr uint32_t MostHeld = 150;
+    static uint32_t s_held = 0;  // in a row
+    if (sceDisplayGetVcount() != shown || s_waitingPictures.load(std::memory_order_relaxed) > 1 || s_held >= MostHeld) {
+        s_held = 0;
+        return false;
+    }
+    s_held += veryEarly ? 5 : 1;
+    s_heldPictures.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
 
 /** Runs on GXM's display thread, when the GPU has finished the picture. */
 void show_picture(const void* argument) {
+    static int s_shown = 0;  // the refresh that brought the last picture
+    static bool s_nextWaits = false;
+    if (static_cast<const DisplayData*>(argument)->steady && has_to_wait(s_shown, s_nextWaits)) {
+        sceDisplayWaitVblankStart();
+    }
     SceDisplayFrameBuf buffer{};
     buffer.size = sizeof buffer;
     buffer.base = static_cast<const DisplayData*>(argument)->pixels;
@@ -93,6 +121,10 @@ void show_picture(const void* argument) {
     buffer.height = ScreenHeight;
     sceDisplaySetFrameBuf(&buffer, SCE_DISPLAY_SETBUF_NEXTFRAME);
     sceDisplayWaitVblankStart();
+    const int now = sceDisplayGetVcount();
+    s_refreshes[std::clamp(now - s_shown, 1, int(MostRefreshes)) - 1].fetch_add(1, std::memory_order_relaxed);
+    s_shown = now;
+    s_nextWaits = s_waitingPictures.fetch_sub(1, std::memory_order_relaxed) > 1;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -660,6 +692,14 @@ SceGxmContext* context() noexcept { return s_context; }
 SceGxmShaderPatcher* patcher() noexcept { return s_patcher; }
 uint32_t frame_number() noexcept { return s_frame; }
 uint32_t take_gpu_wait_time() noexcept { return std::exchange(s_gpuWait, 0); }
+
+uint32_t take_held_pictures() noexcept { return s_heldPictures.exchange(0, std::memory_order_relaxed); }
+
+std::array<uint32_t, MostRefreshes> take_refreshes() noexcept {
+    std::array<uint32_t, MostRefreshes> result;
+    std::ranges::transform(s_refreshes, result.begin(), [](auto& count) { return count.exchange(0, std::memory_order_relaxed); });
+    return result;
+}
 std::optional<float> even_alpha() noexcept { return s_target->alpha; }
 uint32_t scene_number() noexcept { return s_scene; }
 bool in_scene() noexcept { return s_inScene; }
@@ -715,9 +755,10 @@ void finish_frame() noexcept {
     capture_frame_end();
     s_frameActive = false;
     sceGxmPadHeartbeat(&s_screen.colorSurface, s_sync[s_back]);
-    const DisplayData data{s_display[s_back].base};
+    const DisplayData data{s_display[s_back].base, vita::pace::is_steady()};
     const Working working(Work::GpuWaits);
     const uint64_t start = sceKernelGetProcessTimeWide();
+    s_waitingPictures.fetch_add(1, std::memory_order_relaxed);
     check(sceGxmDisplayQueueAddEntry(s_sync[s_front], s_sync[s_back], &data), "sceGxmDisplayQueueAddEntry");
     s_gpuWait += uint32_t(sceKernelGetProcessTimeWide() - start);
     s_front = s_back;

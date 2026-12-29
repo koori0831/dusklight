@@ -9,6 +9,9 @@
 #include <string>
 #include <utility>
 
+#include "../gx/drawing_thread.hpp"
+#include "../gx/renderer.hpp"
+#include "dusk/game_clock.h"
 #include "dusk/logging.h"
 #include "log.hpp"
 
@@ -85,10 +88,13 @@ void begin_picture() noexcept { s_draws = true; }
 
 void end_picture() noexcept {
     waste(s_wasteOfPicture);
+    gx::finish_picture();
     s_draws = false;
     s_stepsSincePicture = 0;
     s_report.pictures++;
 }
+
+void wait_until_drawn() noexcept { gx::wait_for_published_commands(); }
 
 int steps_to_draw() noexcept { return s_draws ? std::max(s_stepsSincePicture, 1) : 1; }
 
@@ -100,6 +106,8 @@ void slow_down(uint32_t step, uint32_t picture) noexcept {
 }
 
 void hurry(bool on) noexcept { s_hurries = on; }
+
+bool is_steady() noexcept { return !s_hurries && !dusk::game_clock::g_frameTiming.separatePresentation; }
 
 void count_step() noexcept {
     const int64_t time = now();

@@ -12,6 +12,8 @@ constexpr uint32_t ScreenWidth = 960, ScreenHeight = 544;
 
 bool initialize();
 void begin_frame();
+/** All draws of the picture are written. The drawing thread can finish it while the game goes on with its step. */
+void finish_picture() noexcept;
 void end_frame();
 
 /** On the side of the game. The drawing thread counts them on its own, see frame_number. */

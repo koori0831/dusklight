@@ -341,7 +341,12 @@ void JFWDisplay::endFrame() {
         case 1:
             break;
         case 2:
+#if TARGET_VITA
+            // GXDrawDone would also wait for the few commands since the picture
+            vita::pace::wait_until_drawn();
+#else
             JFWDrawDoneAlarm();
+#endif
             GXFlush();
             break;
         case 3:
