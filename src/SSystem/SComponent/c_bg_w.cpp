@@ -21,6 +21,7 @@ bool cBgW_BgId::ChkUsed() const {
     return false;
 }
 
+#if !TARGET_VITA  // there they are in the header
 bool cBgW_CheckBGround(float y) {
     if (y >= 0.5f) {
         return true;
@@ -43,3 +44,4 @@ bool cBgW_CheckBWall(float y) {
 
     return false;
 }
+#endif

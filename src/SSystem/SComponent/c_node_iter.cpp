@@ -12,6 +12,10 @@ int cNdIt_Method(node_class* node, cNdIt_MethodFunc method, void* data) {
     node_class* pNext = NODE_GET_NEXT(node);
 
     while (node) {
+#if TARGET_VITA
+        // The next one is somewhere else in the memory: read it while this one is worked on
+        __builtin_prefetch(pNext);
+#endif
         if (!method(node, data))
             ret = 0;
         node = pNext;

@@ -13,6 +13,32 @@
 
 cCcS::cCcS() {}
 
+#if TARGET_VITA
+/**
+ * What rules out most pairs, close together. The objects lie all over the memory, and to look at them for each
+ * pair is a wait for the memory each time. Whoever is left goes through all checks of the original.
+ */
+struct Candidate {
+    cCcD_Obj* obj;
+    fopAc_ac_c* actor;
+    u32 xDivInfo, yDivInfo, zDivInfo;
+    u32 group, type;
+
+    Candidate() = default;
+    Candidate(cCcD_Obj* i_obj, u32 i_group, u32 i_type) : obj(i_obj), actor(i_obj->GetAc()), group(i_group), type(i_type) {
+        const cCcD_DivideInfo& info = *i_obj->GetPDivideInfo();
+        xDivInfo = info.GetXDivInfo();
+        yDivInfo = info.GetYDivInfo();
+        zDivInfo = info.GetZDivInfo();
+    }
+
+    bool isNear(const Candidate& other) const {
+        return (xDivInfo & other.xDivInfo) != 0 && (zDivInfo & other.zDivInfo) != 0 && (yDivInfo & other.yDivInfo) != 0;
+    }
+};
+static Candidate l_candidates[0x300];
+#endif
+
 void cCcS::Ct() {
     for (cCcD_Obj** obj = mpObjAt; obj < mpObjAt + ARRAY_SIZEU(mpObjAt); ++obj) {
         *obj = NULL;
@@ -151,6 +177,14 @@ void cCcS::ChkAtTg() {
     cCcD_Obj** objTgEnd = mpObjTg + mObjTgCount;
     ClrAtHitInf();
     ClrTgHitInf();
+#if TARGET_VITA
+    Candidate* end = l_candidates;
+    for (cCcD_Obj** ptg_obj = mpObjTg; ptg_obj < objTgEnd && mObjAtCount != 0; ++ptg_obj) {
+        if (*ptg_obj != NULL && (*ptg_obj)->ChkTgSet()) {
+            *end++ = Candidate(*ptg_obj, (*ptg_obj)->GetTgGrp(), (*ptg_obj)->GetTgType());
+        }
+    }
+#endif
     for (cCcD_Obj** pat_obj = mpObjAt; pat_obj < mpObjAt + mObjAtCount; ++pat_obj) {
         if (*pat_obj == NULL || !(*pat_obj)->ChkAtSet())
             continue;
@@ -158,7 +192,19 @@ void cCcS::ChkAtTg() {
         cCcD_ShapeAttr* pat_sa = (*pat_obj)->GetShapeAttr();
         JUT_ASSERT(338, pat_sa != NULL);
 
+#if TARGET_VITA
+        const Candidate attack(*pat_obj, (*pat_obj)->GetAtGrp(), (*pat_obj)->GetAtType());
+        for (const Candidate* target = l_candidates; target < end; ++target) {
+            if (!attack.isNear(*target) || (attack.group & target->group) == 0 || (attack.type & target->type) == 0 ||
+                (attack.actor == target->actor && attack.actor != NULL))
+            {
+                continue;
+            }
+            cCcD_Obj* const target_obj = target->obj;
+            cCcD_Obj* const* ptg_obj = &target_obj;
+#else
         for (cCcD_Obj** ptg_obj = mpObjTg; ptg_obj < objTgEnd; ++ptg_obj) {
+#endif
             if (*ptg_obj == NULL || !(*ptg_obj)->ChkTgSet())
                 continue;
             if (!(*pat_obj)->GetPDivideInfo()->Chk(*(*ptg_obj)->GetPDivideInfo()))
@@ -212,6 +258,31 @@ void cCcS::ChkCo() {
         return;
 
     cCcD_Obj** objCoEnd = mpObjCo + mObjCoCount;
+#if TARGET_VITA
+    Candidate* end = l_candidates;
+    for (cCcD_Obj** pco_obj = mpObjCo; pco_obj < objCoEnd; ++pco_obj) {
+        if (*pco_obj != NULL && (*pco_obj)->ChkCoSet()) {
+            *end++ = Candidate(*pco_obj, (*pco_obj)->GetCoIGrp(), (*pco_obj)->GetCoVsGrp() >> 3);
+        }
+    }
+
+    for (const Candidate* first = l_candidates; first < end; ++first) {
+        for (const Candidate* second = first + 1; second < end; ++second) {
+            if (!first->isNear(*second) || (first->group & second->type) == 0 || (first->type & second->group) == 0 ||
+                !first->obj->ChkCoSet() || !second->obj->ChkCoSet() || ChkNoHitCo(first->obj, second->obj))
+            {
+                continue;
+            }
+
+            cCcD_ShapeAttr* first_sa = first->obj->GetShapeAttr();
+            cCcD_ShapeAttr* second_sa = second->obj->GetShapeAttr();
+            f32 cross_len;
+            if (first_sa->CrossCo(*second_sa, &cross_len)) {
+                SetCoCommonHitInf(first->obj, &first_sa->GetCoCP(), second->obj, &second_sa->GetCoCP(), cross_len);
+            }
+        }
+    }
+#else
     for (cCcD_Obj** pco1_obj = mpObjCo; pco1_obj < objCoEnd - 1; ++pco1_obj) {
         if (*pco1_obj == NULL || !(*pco1_obj)->ChkCoSet())
             continue;
@@ -236,6 +307,7 @@ void cCcS::ChkCo() {
             }
         }
     }
+#endif
 }
 
 void cCcS::CalcTgPlusDmg(cCcD_Obj* pat_obj, cCcD_Obj* ptg_obj, cCcD_Stts* pat_stts,

@@ -392,6 +392,9 @@ void cBgW::MakeNodeTree() {
             if (pm_bgd->m_g_tbl[i].m_parent == 0xFFFF) {
                 m_rootGrpIdx = i;
                 MakeNodeTreeGrpRp(i);
+#if TARGET_VITA
+                dBgS_LimitsChanged(*this);
+#endif
                 return;
             }
         }

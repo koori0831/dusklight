@@ -16,6 +16,14 @@
 #include "f_op/f_op_camera_mng.h"
 #include <cstring>
 
+// The functions for these searches want no others
+#if TARGET_VITA
+#include <vita/process_list.hpp>
+#define SEARCH_S1(func, data) vita::judge_named_processes(fpcNm_E_S1_e, func, data)
+#else
+#define SEARCH_S1(func, data) fpcM_Search(func, data)
+#endif
+
 class daE_S1_HIO_c {
 public:
     daE_S1_HIO_c();
@@ -394,7 +402,7 @@ static void damage_check(e_s1_class* i_this) {
                                 fail_id = 0;
                                 same_id = 0;
 
-                                fpcM_Search(s_last_sub, a_this);
+                                SEARCH_S1(s_last_sub, a_this);
 
                                 OS_REPORT("////////// SAME ID %d\n", same_id);
                                 OS_REPORT("////////// FAIL ID %d\n", fail_id);
@@ -828,7 +836,7 @@ static void* s_fail_sub(void* i_actor, void* i_data) {
 }
 
 static BOOL all_fail_check(e_s1_class* i_this) {
-    return fpcM_Search(s_fail_sub, i_this) == NULL ? TRUE : FALSE;
+    return SEARCH_S1(s_fail_sub, i_this) == NULL ? TRUE : FALSE;
 }
 
 static void* s_allfail_sub(void* i_actor, void* i_data) {
@@ -850,7 +858,7 @@ static void* s_allfail_sub(void* i_actor, void* i_data) {
 }
 
 static void all_fail(e_s1_class* i_this) {
-    fpcM_Search(s_allfail_sub, i_this);
+    SEARCH_S1(s_allfail_sub, i_this);
 }
 
 static void* s_allwakeup_sub(void* i_actor, void* i_data) {
@@ -1123,7 +1131,7 @@ static void e_s1_shout(e_s1_class* i_this) {
             a_this->current.angle.y = 0;
 
             s_check = 0;
-            fpcM_Search(s_posrevise_sub, i_this);
+            SEARCH_S1(s_posrevise_sub, i_this);
         }
         break;
     case 1:
@@ -1138,7 +1146,7 @@ static void e_s1_shout(e_s1_class* i_this) {
         }
 
         if (i_this->mTimers[1] == 1) {
-            fpcM_Search(s_allwakeup_sub, i_this);
+            SEARCH_S1(s_allwakeup_sub, i_this);
         }
 
         if (i_this->mpMorf->isStop()) {
@@ -1250,12 +1258,19 @@ static void ke_control(e_s1_class* i_this, s1_ke_s* i_ke, int i_no, f32 i_posZ) 
         }
 
         temp_f31 = var_f29 - var_r31[-1].y;
+#if TARGET_VITA
+        // The angles of the direction and a matrix that turns the z axis there come to the same. A beast has 330 of these.
+        const f32 length = sqrtf(sp2C * sp2C + temp_f31 * temp_f31 + temp_f30 * temp_f30);
+        const f32 scale = length > 0.0f ? i_posZ / length : 0.0f;
+        sp40.set(sp2C * scale, temp_f31 * scale, length > 0.0f ? temp_f30 * scale : i_posZ);
+#else
         s16 sp18 = (s16)-cM_atan2s(temp_f31, temp_f30);
         s16 sp16 = (s16)cM_atan2s(sp2C, JMAFastSqrt((temp_f31 * temp_f31) + (temp_f30 * temp_f30)));
 
         cMtx_XrotS(*calc_mtx, sp18);
         cMtx_YrotM(*calc_mtx, sp16);
         MtxPosition(&sp4C, &sp40);
+#endif
         *var_r30 = *var_r31;
 
         var_r31->x = var_r31[-1].x + sp40.x;
@@ -1469,7 +1484,7 @@ static void action(e_s1_class* i_this) {
         }
     }
 
-    if (!l_no_fail && can_shout && i_this->field_0x6aa == 0 && i_this->mGroupID != 0xFF && fpcM_Search(s_down_sub, i_this) == NULL) {
+    if (!l_no_fail && can_shout && i_this->field_0x6aa == 0 && i_this->mGroupID != 0xFF && SEARCH_S1(s_down_sub, i_this) == NULL) {
         i_this->mAction = ACT_SHOUT;
         i_this->mMode = 0;
 

@@ -78,6 +78,8 @@ void dAnchorHudScale(CPaneMgr* i_pane, HudCorner i_corner, f32* io_x, f32* io_y,
 dMeter2Draw_c::dMeter2Draw_c(JKRExpHeap* mp_heap) {
 #if TARGET_PC
     setExecuting(false);
+#endif
+#if TARGET_PC && !TARGET_VITA  // On a PC these last until the next picture, see updateOnWide()
     // correct hio data here because we can't do runtime disc checks in sinit data constructors
     if (dusk::version::isRegionJpn()) {
         g_drawHIO.mButtonATextSpacing = -2.0f;

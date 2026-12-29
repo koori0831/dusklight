@@ -1,6 +1,6 @@
 #include "draw_state.hpp"
 
-#include <arm_neon.h>
+#include <vita/vectors.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -316,7 +316,7 @@ uint8_t wide_registers() {
     uint8_t result = 0;
     for (uint32_t i = 0; i < MaxTevRegs; i++) {
         const float32x4_t values = vld1q_f32(&g_gxState.colorRegs[i][0]);
-        const uint32x4_t outside = vorrq_u32(vcltq_f32(values, zero), vcgtq_f32(values, one));
+        const uint32x4_t outside = vorrq_u32(less(values, zero), greater(values, one));
         const uint32x2_t any = vorr_u32(vget_low_u32(outside), vget_high_u32(outside));
         if ((vget_lane_u32(any, 0) | vget_lane_u32(any, 1)) != 0) {
             result |= uint8_t(1u << i);

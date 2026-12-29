@@ -6,6 +6,7 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
 #include "d/d_bg_s.h"
+#include "SSystem/SComponent/c_bg_s_shdw_draw.h"
 #include "d/d_bg_s_sph_chk.h"
 #include "d/d_bg_w.h"
 #include "d/d_com_inf_game.h"
@@ -150,16 +151,82 @@ void cBgS_ChkElm::Release() {
 static int l_SetCounter;
 
 #if TARGET_VITA
+#include <vita/vectors.hpp>
+
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cstring>
 
 /** Bits of the elements in use. The checks go through all elements thousands of times a frame, and few of them are used. */
 static std::array<u32, 0x100 / 32> l_UsedElements;
 
-static void setElementUsed(int i, bool used) {
-    const u32 bit = 1u << i % 32;
-    l_UsedElements[i / 32] = used ? l_UsedElements[i / 32] | bit : l_UsedElements[i / 32] & ~bit;
+/**
+ * The limits of the elements in use, in their order. Nearly all elements are far away from what a check is about, and to
+ * ask each of them would load a handful of cache lines every time.
+ */
+struct ElementLimits {
+    alignas(32) std::array<float32x4_t, 0x100> sides;  // lowest x, -highest x, lowest z, -highest z
+    std::array<u8, 0x100> elements, places;            // the element of each place, and the place of each element
+    u32 count;
+};
+static ElementLimits l_limits;
+
+static float32x4_t limitsOf(const dBgW_Base& bgw) {
+    if (const cM3dGAab* const box = bgw.GetLimits()) {
+        const f32 sides[] = {box->GetMinP()->x, -box->GetMaxP()->x, box->GetMinP()->z, -box->GetMaxP()->z};
+        return vld1q_f32(sides);
+    }
+    return vdupq_n_f32(-G_CM3D_F_INF);
 }
+
+void dBgS_LimitsChanged(const dBgW_Base& bgw) {
+    if (bgw.ChkUsed()) {
+        l_limits.sides[l_limits.places[bgw.GetId()]] = limitsOf(bgw);
+    }
+}
+
+/** The elements whose limits an area reaches. */
+class NearElements {
+public:
+    /** The sides of the area are those that the checks of the elements work out, so that nobody is missing. */
+    NearElements(f32 lowX, f32 highX, f32 lowZ, f32 highZ) {
+        const f32 sides[] = {highX, -lowX, highZ, -lowZ};
+        const float32x4_t area = vld1q_f32(sides);
+        alignas(8) u8 far[0x100];
+        const u32 count = l_limits.count;
+        for (u32 i = 0; i < count; i += 8) {
+            const float32x4_t* const limits = &l_limits.sides[i];
+            const auto isFar = [&](u32 k) {
+                const uint32x4_t beyond = vita::greater(limits[k], area);
+                return vorr_u32(vget_low_u32(beyond), vget_high_u32(beyond));
+            };
+            const uint32x4_t first = vcombine_u32(vpmax_u32(isFar(0), isFar(1)), vpmax_u32(isFar(2), isFar(3)));
+            const uint32x4_t second = vcombine_u32(vpmax_u32(isFar(4), isFar(5)), vpmax_u32(isFar(6), isFar(7)));
+            vst1_u8(far + i, vmovn_u16(vcombine_u16(vmovn_u32(first), vmovn_u32(second))));
+        }
+        for (u32 i = 0; i < count; i += 4) {
+            u32 four;
+            std::memcpy(&four, far + i, sizeof four);
+            for (four = ~four; four != 0;) {
+                const u32 byte = std::countr_zero(four) / 8;
+                if (i + byte >= count) {
+                    break;
+                }
+                mElements[mCount++] = l_limits.elements[i + byte];
+                four &= ~(0xFFu << byte * 8);
+            }
+        }
+    }
+
+    const u8* begin() const { return mElements; }
+    const u8* end() const { return mElements + mCount; }
+    u32 size() const { return mCount; }
+
+private:
+    u32 mCount = 0;
+    u8 mElements[0x100];
+};
 
 /** The first used element from `i` on, 0x100 if there is none. */
 static inline int nextUsedElement(int i) {
@@ -173,9 +240,29 @@ static inline int nextUsedElement(int i) {
 
 #define FOR_EACH_USED_ELEMENT(i, elm) \
     for (int i = nextUsedElement(0); i < 0x100 && (elm = &m_chk_element[i], true); i = nextUsedElement(i + 1))
+
+static void setElementUsed(const cBgS_ChkElm* all, int element, bool used) {
+    const u32 bit = 1u << element % 32;
+    u32& word = l_UsedElements[element / 32];
+    word = used ? word | bit : word & ~bit;
+
+    u32 count = 0;
+    for (int i = nextUsedElement(0); i < 0x100; i = nextUsedElement(i + 1)) {
+        l_limits.elements[count] = i;
+        l_limits.places[i] = count;
+        l_limits.sides[count++] = limitsOf(*all[i].m_bgw_base_ptr);
+    }
+    l_limits.count = count;
+}
+
+/** The used elements that the area could meet. */
+#define FOR_EACH_ELEMENT_NEAR(i, elm, lowX, highX, lowZ, highZ) \
+    for (int i : NearElements(lowX, highX, lowZ, highZ)) \
+        if (elm = &m_chk_element[i]; true)
 #else
 #define FOR_EACH_USED_ELEMENT(i, elm) \
     for (int i = 0; i < 0x100 && (elm = &m_chk_element[i], true); i++)
+#define FOR_EACH_ELEMENT_NEAR(i, elm, lowX, highX, lowZ, highZ) FOR_EACH_USED_ELEMENT(i, elm)
 #endif
 
 bool cBgS::Regist(dBgW_Base* pbgw, fpc_ProcID actor_id, void* pactor) {
@@ -211,7 +298,7 @@ bool cBgS::Regist(dBgW_Base* pbgw, fpc_ProcID actor_id, void* pactor) {
             m_chk_element[i].Regist2(pbgw, actor_id, pactor);
             pbgw->Regist(i);
 #if TARGET_VITA
-            setElementUsed(i, true);
+            setElementUsed(m_chk_element, i, true);
 #endif
 
             l_SetCounter = i + 1;
@@ -250,7 +337,7 @@ bool cBgS::Release(dBgW_Base* pbgw) {
 
         m_chk_element[id].Release();
 #if TARGET_VITA
-        setElementUsed(id, false);
+        setElementUsed(m_chk_element, id, false);
 #endif
         pbgw->Release();
     } else {
@@ -292,6 +379,7 @@ void cBgS::Ct() {
     }
 #if TARGET_VITA
     l_UsedElements = {};
+    l_limits.count = 0;
 #endif
 
     #if DEBUG
@@ -315,6 +403,7 @@ void cBgS::Dt() {
     }
 #if TARGET_VITA
     l_UsedElements = {};
+    l_limits.count = 0;
 #endif
 }
 
@@ -324,7 +413,9 @@ bool cBgS::LineCross(cBgS_LinChk* plinchk) {
     plinchk->PreCalc();
 
     cBgS_ChkElm* elm;
-    FOR_EACH_USED_ELEMENT(i, elm) {
+    const cXyz& start = *plinchk->GetLinP()->GetStartP();
+    const cXyz& end = *plinchk->GetLinP()->GetEndP();
+    FOR_EACH_ELEMENT_NEAR(i, elm, std::min(start.x, end.x), std::max(start.x, end.x), std::min(start.z, end.z), std::max(start.z, end.z)) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady() &&
             !plinchk->ChkSameActorPid(elm->m_actor_id) && elm->m_bgw_base_ptr->LineCheck(plinchk))
         {
@@ -342,7 +433,8 @@ f32 cBgS::GroundCross(cBgS_GndChk* pgndchk) {
     pgndchk->PreCheck();
 
     cBgS_ChkElm* elm;
-    FOR_EACH_USED_ELEMENT(i, elm) {
+    const cXyz& point = pgndchk->GetPointP();
+    FOR_EACH_ELEMENT_NEAR(i, elm, point.x, point.x, point.z, point.z) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady() &&
             !pgndchk->ChkSameActorPid(elm->m_actor_id) && elm->m_bgw_base_ptr->GroundCross(pgndchk))
         {
@@ -473,7 +565,8 @@ void cBgS::Draw() {}
 
 void cBgS::ShdwDraw(cBgS_ShdwDraw* pshdw) {
     cBgS_ChkElm* elm;
-    FOR_EACH_USED_ELEMENT(i, elm) {
+    const cM3dGAab& box = *pshdw->GetBndP();
+    FOR_EACH_ELEMENT_NEAR(i, elm, box.GetMinP()->x, box.GetMaxP()->x, box.GetMinP()->z, box.GetMaxP()->z) {
         if (elm->ChkUsed()) {
             elm->m_bgw_base_ptr->ShdwDraw(pshdw);
         }
@@ -1205,6 +1298,39 @@ void dBgS::ShdwDraw(cBgS_ShdwDraw* pshdwDraw) {
 }
 #endif
 
+#if TARGET_VITA
+/** Calls `correct` of all elements that the walls of `pacch` could touch, in the order of their priority. */
+static void correctAtWalls(cBgS_ChkElm* elements, dBgS_Acch* pacch, bool (dBgW_Base::*correct)(dBgS_Acch*)) {
+    const cM3dGCyl& walls = *pacch->GetWallBmdCylP();
+    const auto findNear = [&] {
+        const f32 x = walls.GetCP()->x, z = walls.GetCP()->z, r = walls.GetR();
+        return NearElements(x - r, x + r, z - r, z + r);
+    };
+    NearElements near = findNear();
+    for (int priority = 0; priority < 3; priority++) {
+        for (u32 next = 0; next < near.size();) {
+            const u8 i = near.begin()[next++];
+            cBgS_ChkElm& element = elements[i];
+            dBgW_Base* const bgw = element.m_bgw_base_ptr;
+            if (!element.ChkUsed() || !bgw->ChkPriority(priority) || bgw->ChkNotReady() || pacch->ChkSameActorPid(element.m_actor_id) ||
+                (pacch->ChkMoveBGOnly() && (!bgw->ChkMoveBg() || bgw->ChkLock())))
+            {
+                continue;
+            }
+            const cXyz center = *walls.GetCP();
+            const f32 radius = walls.GetR();
+            pacch->SetNowActorInfo(i, bgw, element.m_actor_id);
+            (bgw->*correct)(pacch);
+            if (walls.GetCP()->x != center.x || walls.GetCP()->z != center.z || walls.GetR() != radius) {
+                // It was pushed away, maybe to other elements
+                near = findNear();
+                next = std::upper_bound(near.begin(), near.end(), i) - near.begin();
+            }
+        }
+    }
+}
+#endif
+
 void dBgS::WallCorrect(dBgS_Acch* pacch) {
     #if DEBUG
     if (m_hio.ChkAcchWallOff()) {
@@ -1223,6 +1349,9 @@ void dBgS::WallCorrect(dBgS_Acch* pacch) {
     pacch->CalcWallRR();
     pacch->CalcMovePosWork();
 
+#if TARGET_VITA
+    correctAtWalls(m_chk_element, pacch, &dBgW_Base::WallCorrect);
+#else
     for (int i = 0; i < 3; i++) {
         cBgS_ChkElm* elm;
         FOR_EACH_USED_ELEMENT(j, elm) {
@@ -1238,6 +1367,7 @@ void dBgS::WallCorrect(dBgS_Acch* pacch) {
             }
         }
     }
+#endif
 
     #if DEBUG
     if (m_hio.ChkAcchWallTimer()) {
@@ -1265,6 +1395,9 @@ void dBgS::WallCorrectSort(dBgS_Acch* pacch) {
     pacch->CalcWallRR();
     pacch->CalcMovePosWork();
 
+#if TARGET_VITA
+    correctAtWalls(m_chk_element, pacch, &dBgW_Base::WallCorrectSort);
+#else
     for (int i = 0; i < 3; i++) {
         cBgS_ChkElm* elm;
         FOR_EACH_USED_ELEMENT(j, elm) {
@@ -1280,6 +1413,7 @@ void dBgS::WallCorrectSort(dBgS_Acch* pacch) {
             }
         }
     }
+#endif
 
     #if DEBUG
     if (m_hio.ChkAcchWallTimer()) {
@@ -1307,7 +1441,8 @@ f32 dBgS::RoofChk(dBgS_RoofChk* proof) {
     proof->Init();
 
     cBgS_ChkElm* elm;
-    FOR_EACH_USED_ELEMENT(i, elm) {
+    const cXyz& point = *proof->GetPosP();
+    FOR_EACH_ELEMENT_NEAR(i, elm, point.x, point.x, point.z, point.z) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady()) {
             if (!proof->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1348,7 +1483,8 @@ bool dBgS::SplGrpChk(dBgS_SplGrpChk* pspl) {
     pspl->Init();
 
     cBgS_ChkElm* elm;
-    FOR_EACH_USED_ELEMENT(i, elm) {
+    const cXyz& point = pspl->GetPosP();
+    FOR_EACH_ELEMENT_NEAR(i, elm, point.x, point.x, point.z, point.z) {
         if (elm->ChkUsed() && !elm->m_bgw_base_ptr->ChkNotReady()) {
             if (!pspl->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;

@@ -15,6 +15,7 @@
 #endif
 #endif
 
+#if !TARGET_VITA  // there they are in the header
 cXyz cXyz::operator+(const Vec& vec) const {
     Vec ret;
     PSVECAdd(this, &vec, &ret);
@@ -46,6 +47,7 @@ cXyz cXyz::operator/(f32 scale) const {
     PSVECScale(this, &ret, 1.0f / scale);
     return ret;
 }
+#endif
 
 cXyz cXyz::getCrossProduct(const Vec& vec) const {
     Vec ret;

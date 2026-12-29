@@ -71,6 +71,9 @@ inline f32 JMAFastSqrt(__REGISTER const f32 input) {
     } else {
         return input;
     }
+#elif TARGET_VITA
+    // Without the 64 bit numbers and the table that stand for the estimate of the GameCube
+    return input > 0.0f ? sqrtf(input) : input;
 #else
     if (input > 0.0f) {
         return frsqrte(input) * input;

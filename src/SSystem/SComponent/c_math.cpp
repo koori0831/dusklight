@@ -11,15 +11,12 @@
 
 s16 cM_rad2s(f32 rad) {
 #if TARGET_VITA
-    // What fmod does here, which is slow. More than some turns are rare.
-    f64 angle = rad;
-    if (std::fabs(rad) >= static_cast<f32>(2 * M_PI)) {
-        angle = std::fabs(rad) < 0x10000 ? rad - static_cast<s32>(rad * (0.5 / M_PI)) * (2 * M_PI) : std::fmod(rad, 2 * M_PI);
+    // Whole turns are the bits above the 16 of the result. The slow fmod is for angles that do not fit into 32 bits.
+    if (std::fabs(rad) < 0x10000) {
+        return static_cast<s16>(static_cast<s32>(rad * (0x8000 / M_PI)));
     }
-    s32 s = angle * (0x8000 / M_PI);
-#else
-    s32 s = (std::fmod(rad, 2 * M_PI) * (0x8000 / M_PI));
 #endif
+    s32 s = (std::fmod(rad, 2 * M_PI) * (0x8000 / M_PI));
     if (s < -0x8000) {
         s += 0x10000;
     } else if (s > 0x7FFF) {
@@ -199,6 +196,16 @@ static f32 fraction(f32 value) {
 #endif
 }
 
+/** Three random numbers below these limits as parts of one, and their sum. */
+static f32 sumOfParts(s32 a, s32 b, s32 c) {
+#if TARGET_VITA
+    // A division takes as long as ten products
+    return a * (1 / 30269.0f) + b * (1 / 30307.0f) + c * (1 / 30323.0f);
+#else
+    return a / 30269.0f + b / 30307.0f + c / 30323.0f;
+#endif
+}
+
 static s32 r0;
 
 static s32 r1;
@@ -220,7 +227,7 @@ f32 cM_rnd() {
     r1 = (r1 * 172) % 30307;
     r2 = (r2 * 170) % 30323;
 
-    f32 var_f31 = r0 / 30269.0f + r1 / 30307.0f + r2 / 30323.0f;
+    f32 var_f31 = sumOfParts(r0, r1, r2);
     return fraction(var_f31);
 }
 
@@ -259,7 +266,7 @@ f32 cM_rnd2() {
     r12 = (r12 * 172) % 30307;
     r22 = (r22 * 170) % 30323;
 
-    f32 var_f31 = r02 / 30269.0f + r12 / 30307.0f + r22 / 30323.0f;
+    f32 var_f31 = sumOfParts(r02, r12, r22);
     return fraction(var_f31);
 }
 

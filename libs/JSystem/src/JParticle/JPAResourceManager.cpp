@@ -22,9 +22,22 @@ JPAResourceManager::JPAResourceManager(void const* p_jpc, JKRHeap* pHeap) {
 }
 
 JPAResource* JPAResourceManager::getResource(u16 usrIdx) const {
-    for (u16 i = 0; i < resRegNum; i++)
-        if (pResAry[i]->getUsrIdx() == usrIdx)
+#if TARGET_VITA
+    // There are hundreds in all parts of the memory, and the game asks for the same few in every picture.
+    static u16 s_places[256];
+    u16& place = s_places[usrIdx % 256];
+    if (place < resRegNum && pResAry[place]->getUsrIdx() == usrIdx) {
+        return pResAry[place];
+    }
+#endif
+    for (u16 i = 0; i < resRegNum; i++) {
+        if (pResAry[i]->getUsrIdx() == usrIdx) {
+#if TARGET_VITA
+            place = i;
+#endif
             return pResAry[i];
+        }
+    }
     return NULL;
 }
 

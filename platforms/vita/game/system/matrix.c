@@ -1,7 +1,8 @@
 /*
  * The matrix functions that the game calls most, for the NEON unit. They add and multiply in the
  * same order as those of Aurora (lib/dolphin/mtx), which game.cmake renames, so the results are the
- * same to the last bit, except for numbers too small for the unit, which become zero.
+ * same to the last bit, except for numbers too small for the unit, which become zero, and for the products
+ * with a vector.
  */
 #include <arm_neon.h>
 #include <dolphin/mtx.h>
@@ -34,6 +35,20 @@ void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
     vst1q_f32(ab[2], third);
 }
 
+/** The three rows of a matrix times a vector whose fourth number is `last`. */
+static inline void multiply(const Mtx m, const Vec* vector, f32 last, Vec* out) {
+    const float32x4_t v = vcombine_f32(vld1_f32(&vector->x), vld1_lane_f32(&vector->z, vdup_n_f32(last), 0));
+    const float32x4_t x = vmulq_f32(vld1q_f32(m[0]), v), y = vmulq_f32(vld1q_f32(m[1]), v), z = vmulq_f32(vld1q_f32(m[2]), v);
+    const float32x2_t first = vpadd_f32(vpadd_f32(vget_low_f32(x), vget_high_f32(x)), vpadd_f32(vget_low_f32(y), vget_high_f32(y)));
+    const float32x2_t third = vpadd_f32(vget_low_f32(z), vget_high_f32(z));
+    vst1_f32(&out->x, first);
+    vst1_lane_f32(&out->z, vpadd_f32(third, third), 0);
+}
+
+void C_MTXMultVec(const Mtx m, const Vec* src, Vec* dst) { multiply(m, src, 1.0f, dst); }
+
+void C_MTXMultVecSR(const Mtx m, const Vec* src, Vec* dst) { multiply(m, src, 0.0f, dst); }
+
 void C_MTXConcatArray(const Mtx a, const Mtx* srcBase, Mtx* dstBase, u32 count) {
     for (u32 i = 0; i < count; i++) {
         C_MTXConcat(a, srcBase[i], dstBase[i]);
@@ -42,18 +57,37 @@ void C_MTXConcatArray(const Mtx a, const Mtx* srcBase, Mtx* dstBase, u32 count) 
 
 static inline float32x4_t load_swapped(const u8* numbers) { return vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(numbers))); }
 
-void vita_mix_joints(const void* indices, const void* weights, u32 count, const Mtx* joints, const void* inverses, Mtx out) {
-    float32x4_t first = vdupq_n_f32(0.0f), second = first, third = first;
-    for (u32 i = 0; i < count; i++) {
-        const u32 joint = __builtin_bswap16(((const u16*)indices)[i]), bits = __builtin_bswap32(((const u32*)weights)[i]);
-        const float32x2_t weight = vreinterpret_f32_u32(vdup_n_u32(bits));
-        const u8* const inverse = (const u8*)inverses + joint * sizeof(Mtx);
-        const float32x4_t x = load_swapped(inverse), y = load_swapped(inverse + 16), z = load_swapped(inverse + 32);
-        first = vmlaq_lane_f32(first, concat_row(joints[joint][0], x, y, z), weight, 0);
-        second = vmlaq_lane_f32(second, concat_row(joints[joint][1], x, y, z), weight, 0);
-        third = vmlaq_lane_f32(third, concat_row(joints[joint][2], x, y, z), weight, 0);
+enum { KeptProducts = 256 };
+
+void vita_mix_joints(const VitaMixtures* mixtures, const Mtx* joints, const u8* flags, Mtx* out, u8* outFlags) {
+    /* A joint has a part in many mixtures, so its product with the inverse is kept. */
+    static Mtx products[KeptProducts];
+    u32 known[KeptProducts / 32] = {0};
+    const u16* index = (const u16*)mixtures->indices;
+    const u32* share = (const u32*)mixtures->weights;
+    for (u32 i = 0; i < mixtures->mixtures; i++) {
+        float32x4_t first = vdupq_n_f32(0.0f), second = first, third = first;
+        u8 flag = 1;
+        for (const u16* const end = index + mixtures->counts[i]; index < end; index++, share++) {
+            const u32 joint = __builtin_bswap16(*index), place = joint % KeptProducts, bit = 1u << place % 32;
+            f32(*const product)[4] = products[place];
+            if (joint >= KeptProducts || (known[place / 32] & bit) == 0) {
+                const u8* const inverse = (const u8*)mixtures->inverses + joint * sizeof(Mtx);
+                const float32x4_t x = load_swapped(inverse), y = load_swapped(inverse + 16), z = load_swapped(inverse + 32);
+                vst1q_f32(product[0], concat_row(joints[joint][0], x, y, z));
+                vst1q_f32(product[1], concat_row(joints[joint][1], x, y, z));
+                vst1q_f32(product[2], concat_row(joints[joint][2], x, y, z));
+                known[place / 32] = joint < KeptProducts ? known[place / 32] | bit : known[place / 32] & ~bit;
+            }
+            const float32x2_t weight = vreinterpret_f32_u8(vrev32_u8(vreinterpret_u8_u32(vld1_dup_u32(share))));
+            first = vmlaq_lane_f32(first, vld1q_f32(product[0]), weight, 0);
+            second = vmlaq_lane_f32(second, vld1q_f32(product[1]), weight, 0);
+            third = vmlaq_lane_f32(third, vld1q_f32(product[2]), weight, 0);
+            flag &= flags[joint];
+        }
+        vst1q_f32(out[i][0], first);
+        vst1q_f32(out[i][1], second);
+        vst1q_f32(out[i][2], third);
+        outFlags[i] = flag;
     }
-    vst1q_f32(out[0], first);
-    vst1q_f32(out[1], second);
-    vst1q_f32(out[2], third);
 }

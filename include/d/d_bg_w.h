@@ -173,6 +173,9 @@ public:
     virtual cM3dGPla GetTriPla(cBgS_PolyInfo const&) const;
     virtual bool GetTriPnt(cBgS_PolyInfo const&, cXyz*, cXyz*, cXyz*) const;
     virtual cM3dGAab* GetBnd() const;
+#if TARGET_VITA
+    virtual const cM3dGAab* GetLimits() const { return pm_vtx_tbl != NULL ? GetBnd() : NULL; }
+#endif
     virtual u32 GetGrpInf(cBgS_PolyInfo const&) const;
     virtual void OffMoveFlag() = 0;
     virtual void GetTopUnder(f32*, f32*) const;

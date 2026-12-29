@@ -105,6 +105,11 @@ public:
     virtual void CallRideCallBack(fopAc_ac_c*, fopAc_ac_c*);
     virtual void CallArrowStickCallBack(fopAc_ac_c*, fopAc_ac_c*, cXyz&);
 
+#if TARGET_VITA
+    /** A box outside of which no check finds anything, or NULL if there is none. */
+    virtual const cM3dGAab* GetLimits() const { return NULL; }
+#endif
+
     virtual void DebugDraw() const {}
     virtual void DrawPoly(cBgS_PolyInfo const& param_0, GXColor const& param_1) const {}
     virtual void DrawBox() const {}
@@ -133,5 +138,10 @@ public:
     /* 0x10 */ PushPull_CallBack m_pushPull_Callback;
     /* 0x14 */ bool m_pushPull_Ok;
 };  // Size: 0x18
+
+#if TARGET_VITA
+/** Has to be called when what `GetLimits` returns has changed. */
+void dBgS_LimitsChanged(const dBgW_Base& bgw);
+#endif
 
 #endif /* D_BG_D_BG_W_BASE_H */

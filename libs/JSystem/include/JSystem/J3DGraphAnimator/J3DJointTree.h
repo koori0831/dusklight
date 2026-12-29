@@ -57,6 +57,9 @@ public:
     u16 getWEvlpMtxNum() const { return mWEvlpMtxNum; }
     BE(u16)* getWEvlpMixIndex() const { return mWEvlpMixMtxIndex; }
     u8 getWEvlpMixMtxNum(u16 idx) const { return mWEvlpMixMtxNum[idx]; }
+#if TARGET_VITA
+    const u8* getWEvlpMixMtxNums() const { return mWEvlpMixMtxNum; }
+#endif
     BE(u16) * getWEvlpMixMtxIndex() const { return mWEvlpMixMtxIndex; }
     BE(f32) * getWEvlpMixWeight() const { return mWEvlpMixWeight; }
     u16 * getWEvlpImportantMtxIndex() const { return mWEvlpImportantMtxIdx; }

@@ -16,6 +16,10 @@ class cBgS_PolyPassChk;
 class dBgPc;
 struct dBgS_CaptPoly;
 
+#if TARGET_VITA
+#include <vector>
+#endif
+
 struct KC_PrismData {
     /* 0x0 */ BE(f32) height;
     /* 0x4 */ BE(u16) pos_i;
@@ -123,6 +127,20 @@ public:
     /* 0x18 */ KC_Header* m_pkc_head;
     /* 0x1C */ dBgPlc m_code;
     /* 0x20 */ cM3dGAab m_bnd;
+#if TARGET_VITA
+    /**
+     * What the direction of each triangle says to the checks. Most triangles are ruled out by it, and to look at a
+     * triangle and at its normal takes two reads from far away in the memory.
+     */
+    enum Kind : u8 {
+        Kind_Slope = 1 << 0,    // has a height for a point above
+        Kind_Above = 1 << 1,    // the same for the search for water and the like
+        Kind_Floor = 1 << 2,
+        Kind_Roof = 1 << 3,
+        Kind_Upright = 1 << 4,  // can push to the side
+    };
+    std::vector<u8> m_kinds;
+#endif
 };
 
 #endif /* D_BG_D_BG_W_KCOL_H */

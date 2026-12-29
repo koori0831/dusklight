@@ -807,6 +807,15 @@ void mDoGph_gInf_c::updateSafeAreaBounds() {
 void mDoGph_gInf_c::updateRenderSize() {
     u32 width, height;
     AuroraGetRenderSize(&width, &height);
+#if TARGET_VITA
+    // What follows writes several KiB, and is the same for every picture of the same size
+    static u32 s_width, s_height;
+    if (width == s_width && height == s_height) {
+        return;
+    }
+    s_width = width;
+    s_height = height;
+#endif
     JUTVideo::getManager()->setRenderSize(width, height);
     l_tvSize[1].width = static_cast<u16>(static_cast<float>(width) / static_cast<float>(height) *
                                          static_cast<float>(l_tvSize[1].height));

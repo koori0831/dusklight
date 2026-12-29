@@ -12,6 +12,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
 
 # -fno-short-enums: the compiler of the SDK makes enums as small as they fit, the game writes them
 #   into structures that mirror the disc and expects four bytes.
+# -fno-math-errno: a square root is one instruction then
 # -fno-aggressive-loop-optimizations: some loops of the original walk past the end of one member
 #   into the next. GCC may otherwise cut them short.
 # -fsigned-char: like the original.
@@ -19,7 +20,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
 # with null, counts on overflows, and constructs actors in memory that already holds a part of them.
 add_compile_options(-mtune=cortex-a9 -mfpu=neon -fno-short-enums -fsigned-char
     -fno-strict-aliasing -fno-delete-null-pointer-checks -fwrapv -fno-lifetime-dse
-    -fno-aggressive-loop-optimizations -ffunction-sections -fdata-sections -Wno-multichar
+    -fno-aggressive-loop-optimizations -fno-math-errno -ffunction-sections -fdata-sections -Wno-multichar
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-trigraphs> $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
 
 # Abseil wants to know at compile time that the address of a function is not null. A precompiled header would
@@ -49,7 +50,8 @@ if (VITA_TRAINING_DATA)
         -Wno-missing-profile -Wno-error=coverage-mismatch)
     # The counts of these do not add up, since several threads counted, or since other options for the compiler
     # changed the functions a little.
-    set_property(SOURCE src/d/d_meter_button.cpp src/d/d_shop_item_ctrl.cpp src/m_Do/m_Do_Reset.cpp
+    set_property(SOURCE src/d/d_cam_param.cpp src/d/d_meter_button.cpp src/d/d_shop_item_ctrl.cpp src/m_Do/m_Do_Reset.cpp
+            src/SSystem/SComponent/c_m3d.cpp
         APPEND PROPERTY COMPILE_OPTIONS -fprofile-correction)
 endif ()
 
@@ -149,6 +151,10 @@ list(REMOVE_ITEM VITA_AURORA_FILES ${AURORA}/lib/dolphin/gx/GXCpu2Efb.cpp)
 # system/matrix.c has these functions for the NEON unit, and system/remainder.c has one of the C library.
 set_source_files_properties(${AURORA}/lib/dolphin/mtx/mtx.c PROPERTIES COMPILE_DEFINITIONS
     "C_MTXCopy=aurora_MTXCopy;C_MTXConcat=aurora_MTXConcat;C_MTXConcatArray=aurora_MTXConcatArray")
+set_source_files_properties(${AURORA}/lib/dolphin/mtx/mtxvec.c PROPERTIES COMPILE_DEFINITIONS
+    "C_MTXMultVec=aurora_MTXMultVec;C_MTXMultVecSR=aurora_MTXMultVecSR")
+# These are the functions behind the names that include/dolphin/mtx.h changes.
+set_source_files_properties(${AURORA}/lib/dolphin/mtx/vec.c PROPERTIES COMPILE_DEFINITIONS VITA_PLAIN_VECTORS)
 add_library(vita_aurora OBJECT ${VITA_AURORA_FILES} ${CMAKE_CURRENT_LIST_DIR}/system/matrix.c
     ${CMAKE_CURRENT_LIST_DIR}/system/remainder.c
     ${AURORA}/lib/gx/regs.cpp ${AURORA}/lib/gx/dl.cpp ${AURORA}/lib/gx/attr_fmt.cpp

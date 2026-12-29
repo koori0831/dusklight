@@ -843,6 +843,15 @@ void JPAResource::init(JKRHeap* heap) {
 #endif
 }
 
+#if TARGET_VITA
+/** Asks for a particle early. It fills five cache lines, and the particles lie all over their pool. */
+static inline void prefetch(const JPANode<JPABaseParticle>* node) {
+    for (u32 at = 0; at < sizeof(*node); at += 32) {
+        __builtin_prefetch(reinterpret_cast<const u8*>(node) + at);
+    }
+}
+#endif
+
 bool JPAResource::calc(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
     work->mpEmtr = emtr;
     work->mpRes = this;
@@ -906,6 +915,9 @@ bool JPAResource::calc(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
         JPANode<JPABaseParticle>* next = NULL;
         for (JPANode<JPABaseParticle>* node = emtr->mAlivePtclBase.getFirst(); node != emtr->mAlivePtclBase.getEnd(); node = next) {
             next = node->getNext();
+#if TARGET_VITA
+            prefetch(next);
+#endif
             if (node->getObject()->calc_p(work)) {
                 emtr->mpPtclPool->push_front(emtr->mAlivePtclBase.erase(node));
             }
@@ -913,6 +925,9 @@ bool JPAResource::calc(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
 
         for (JPANode<JPABaseParticle>* node = emtr->mAlivePtclChld.getFirst(); node != emtr->mAlivePtclChld.getEnd(); node = next) {
             next = node->getNext();
+#if TARGET_VITA
+            prefetch(next);
+#endif
             if (node->getObject()->calc_c(work)) {
                 emtr->mpPtclPool->push_front(emtr->mAlivePtclChld.erase(node));
             }
@@ -1160,6 +1175,7 @@ static std::vector<ParticleNode>& visible_particles(JPAEmitterWorkData* work) {
     const bool ahead = work->mpRes->getBsp()->isDrawFwdAhead();
     for (ParticleNode node = ahead ? work->mpAlivePtcl->getLast() : work->mpAlivePtcl->getFirst(); node != nullptr;
          node = ahead ? node->getPrev() : node->getNext()) {
+        prefetch(ahead ? node->getPrev() : node->getNext());  // for the drawing
         if (!node->getObject()->checkStatus(JPAPtclStts_Invisible)) {
             s_nodes.push_back(node);
         }

@@ -24,6 +24,7 @@
 #include <optional>
 #include <vita/rectangles.hpp>
 #include <vita/sin_cos.hpp>
+#include <vita/vectors.hpp>
 #endif
 
 namespace {
@@ -1110,6 +1111,11 @@ void dKyr_housi_move() {
         }
     }
 
+#if TARGET_VITA
+    const bool isDark = dKy_darkworld_check() == true || var_r24 == 1;
+    const bool isWindy = std::ranges::any_of(g_env_light.pntwind, [](const WIND_INFLUENCE* wind) { return wind != NULL; });
+#endif
+
     for (int i = housi_packet->mHousiCount - 1; i >= 0; i--) {
         f32 var_f26 = 0.4f * housi_packet->field_0x5de8;
         effect = &housi_packet->mHousiEff[i];
@@ -1237,6 +1243,9 @@ void dKyr_housi_move() {
                 }
             }
 
+#if TARGET_VITA
+            if (isWindy || effect->mSpeed.x != 0.0f || effect->mSpeed.y != 0.0f || effect->mSpeed.z != 0.0f) {
+#endif
             sp60 = dKyw_pntwind_get_vecpow(&sp6C);
 
             if (effect->mSpeed.x < 30.0f) {
@@ -1262,6 +1271,9 @@ void dKyr_housi_move() {
             sp6C.x = effect->mBasePos.x + effect->mPosition.x;
             sp6C.y = effect->mBasePos.y + effect->mPosition.y;
             sp6C.z = effect->mBasePos.z + effect->mPosition.z;
+#if TARGET_VITA
+            }
+#endif
 
             f32 var_f1_4 = sp6C.abs(sp84);
 
@@ -1340,7 +1352,11 @@ void dKyr_housi_move() {
             effect->mAlpha = 0.0f;
         }
 
+#if TARGET_VITA
+        if (isDark) {
+#else
         if (dKy_darkworld_check() == true || var_r24 == 1) {
+#endif
             f32 var_f1_6 = sp6C.abs(camera->view.lookat.eye);
             effect->field_0x48 = var_f1_6;
 
@@ -2274,14 +2290,14 @@ public:
         const float32x4_t across = row(0), up = row(1), depth = row(3);
         if (mIsWide) {
             // 100 of 608 pixels to the left and to the right, and of 448 pixels 100 above and 110 below
-            const uint32x4_t inWidth = vcltq_f32(vabsq_f32(across), vmulq_n_f32(depth, 1.0f + 200.0f / 608.0f));
-            const uint32x4_t inHeight = vandq_u32(vcltq_f32(up, vmulq_n_f32(depth, 1.0f + 200.0f / 448.0f)),
-                                                  vcgtq_f32(up, vmulq_n_f32(depth, -1.0f - 220.0f / 448.0f)));
+            const uint32x4_t inWidth = vita::less(vabsq_f32(across), vmulq_n_f32(depth, 1.0f + 200.0f / 608.0f));
+            const uint32x4_t inHeight = vandq_u32(vita::less(up, vmulq_n_f32(depth, 1.0f + 200.0f / 448.0f)),
+                                                  vita::greater(up, vmulq_n_f32(depth, -1.0f - 220.0f / 448.0f)));
             return !all(vmvnq_u32(vandq_u32(inWidth, inHeight)));
         }
         const float32x4_t back = vnegq_f32(depth);
-        return !all(vcgtq_f32(across, depth)) && !all(vcltq_f32(across, back)) && !all(vcgtq_f32(up, depth)) &&
-               !all(vcltq_f32(up, back)) && !all(vcleq_f32(depth, vdupq_n_f32(0.0f)));
+        return !all(vita::greater(across, depth)) && !all(vita::less(across, back)) && !all(vita::greater(up, depth)) &&
+               !all(vita::less(up, back)) && !all(vita::greater_or_equal(vdupq_n_f32(0.0f), depth));
     }
 
 private:
@@ -4068,6 +4084,16 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                         if (color_reg0.a == 0 && !leaves) {
                             continue;  // Leaves turn while nobody sees them too
                         }
+                        if (dark) {
+                            const f32 wave = cM_ssin((f32)j * 123.0f + housi_counter * 600.0f);
+                            const f32 size = 8.0f * (1.0f + (wave * 0.3f));
+                            // They turn around the vertical axis
+                            const s16 turn = wave * 65536.0f;
+                            const f32 across = size * cM_scos(turn), along = -size * cM_ssin(turn);
+                            batch.add({spD0.x - across, spD0.y - 0.5f * size, spD0.z - along}, {0.0f, 2.0f * size, 0.0f},
+                                      {2.0f * across, 0.0f, 2.0f * along}, color_reg0);
+                            continue;
+                        }
 #endif
 
                         f32 var_f27 = housi_packet->mHousiEff[j].field_0x48 * 9.0f;
@@ -4080,18 +4106,6 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                         f32 temp_f30 = (var_f27 * 0.2f) * cM_fcos(DUSK_IF_ELSE(scale.y, housi_packet->mHousiEff[j].mScale.y) * 6.0f);
 
 #if TARGET_VITA
-                        if (dark) {
-                            const f32 wave = cM_ssin((f32)j * 123.0f + housi_counter * 600.0f);
-                            const f32 size = 8.0f * (1.0f + (wave * 0.3f));
-                            mDoMtx_stack_c::transS(spD0.x, spD0.y, spD0.z);
-                            mDoMtx_stack_c::YrotM(wave * 65536.0f);
-                            const vita::PictureAxes sides(mDoMtx_stack_c::get());
-                            batch.add({spD0.x - size * (sides.right.x + 0.5f * sides.up.x), spD0.y - size * (sides.right.y + 0.5f * sides.up.y),
-                                       spD0.z - size * (sides.right.z + 0.5f * sides.up.z)},
-                                      {2.0f * size * sides.up.x, 2.0f * size * sides.up.y, 2.0f * size * sides.up.z},
-                                      {2.0f * size * sides.right.x, 2.0f * size * sides.right.y, 2.0f * size * sides.right.z}, color_reg0);
-                            continue;
-                        }
                         if (!leaves) {
                             batch.add(spD0, axes, temp_f30 - var_f27, var_f27 - temp_f28, color_reg0);
                             continue;

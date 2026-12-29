@@ -218,6 +218,26 @@ void dBgWKCol::create(void* pprism, void* plc) {
     JUT_ASSERT(0x50, poly_num <= 0x4000);
 
     m_code.setBase(plc);
+#if TARGET_VITA
+    // The first one belongs to nobody
+    m_kinds.assign(((uintptr_t)(u16*)m_pkc_head->m_block_data - (uintptr_t)(u16*)m_pkc_head->m_prism_data) / sizeof(KC_PrismData) + 1, 0);
+    const Vec* const normals = m_pkc_head->m_nrm_data;
+    const u32 normalCount = ((uintptr_t)(u16*)m_pkc_head->m_prism_data - (uintptr_t)normals) / sizeof(Vec) + 1;
+    for (u32 i = 1; i + 1 < m_kinds.size(); i++) {
+        const u32 number = getPrismData(i)->fnrm_i;
+        if (number > normalCount) {
+            continue;  // what fills up the end
+        }
+        const Vec& normal = normals[number];
+        u8 kind = 0;
+        if (!cM3d_IsZero(normal.y)) {
+            kind |= (normal.y < 0.014f ? 0 : Kind_Slope) | (normal.y <= 0.0f ? 0 : Kind_Above);
+        }
+        kind |= cBgW_CheckBGround(normal.y) ? Kind_Floor : cBgW_CheckBRoof(normal.y) ? Kind_Roof : 0;
+        kind |= cM3d_IsZero(JMAFastSqrt(normal.x * normal.x + normal.z * normal.z)) ? 0 : Kind_Upright;
+        m_kinds[i] = kind;
+    }
+#endif
 }
 
 void dBgWKCol::getTriNrm(KC_PrismData* pkc, Vec** nrm) const {
@@ -590,6 +610,14 @@ bool dBgWKCol::LineCheck(cBgS_LinChk* plinchk) {
                                 if (sp28 == sp4C || sp28 == sp48 || sp28 == sp44) {
                                 } else {
                                     while (*(++sp28) != 0) {
+#if TARGET_VITA
+                                        const u8 kind = m_kinds[*sp28];
+                                        if (!(kind & Kind_Floor ? plinchk->GetPreGroundChk() :
+                                              kind & Kind_Roof ? plinchk->GetPreRoofChk() : plinchk->GetPreWallChk()))
+                                        {
+                                            continue;
+                                        }
+#endif
                                         KC_PrismData* sp20 = getPrismData(sp28[0]);
                                         Vec* sp1C = &m_pkc_head->m_nrm_data[sp20->fnrm_i];
                                         Vec* sp18 = &m_pkc_head->m_pos_data[sp20->pos_i];
@@ -743,6 +771,12 @@ bool dBgWKCol::GroundCross(cBgS_GndChk* i_chk) {
         BE(u16)* sp1C = (BE(u16)*)(block + (idx & 0x7FFFFFFF));
 
         while (*++sp1C != 0) {
+#if TARGET_VITA
+            const u8 kind = m_kinds[*sp1C];
+            if (!(kind & Kind_Slope) || (!(kind & (Kind_Floor | Kind_Roof)) && !i_chk->GetWallPrecheck())) {
+                continue;
+            }
+#endif
             KC_PrismData* sp18 = getPrismData(sp1C[0]);
             Vec* sp14 = &m_pkc_head->m_nrm_data[sp18->fnrm_i];
 
@@ -1404,6 +1438,11 @@ bool dBgWKCol::WallCorrectSort(dBgS_Acch* pwi) {
                 if (sp_c8 == sp_120 || sp_c8 == sp_11c || sp_c8 == sp_118) {
                 } else {
                     while (*++sp_c8 != 0) {
+#if TARGET_VITA
+                        if ((m_kinds[*sp_c8] & (Kind_Floor | Kind_Upright)) != Kind_Upright) {
+                            continue;
+                        }
+#endif
                         KC_PrismData* sp_c0 = (KC_PrismData*)getPrismData(*sp_c8);
                         Vec* sp_bc = m_pkc_head->m_nrm_data + sp_c0->fnrm_i;
                         if (!cBgW_CheckBGround(sp_bc->y)) {
@@ -1720,6 +1759,24 @@ bool dBgWKCol::WallCorrectSort(dBgS_Acch* pwi) {
     return sp_10;
 }
 
+#if TARGET_VITA
+/**
+ * A triangle is in the lists of all blocks that it touches. To test it once more finds nothing new, unless the walls
+ * moved the one who asks in the meantime.
+ */
+class JudgedTriangles {
+public:
+    JudgedTriangles() { forget(); }
+    bool holds(u16 triangle) const { return mTriangles[triangle % PLACES] == triangle; }
+    void add(u16 triangle) { mTriangles[triangle % PLACES] = triangle; }
+    void forget() { memset(mTriangles, 0, sizeof(mTriangles)); }  // there is no triangle 0
+
+private:
+    static const int PLACES = 128;
+    u16 mTriangles[PLACES];
+};
+#endif
+
 bool dBgWKCol::WallCorrect(dBgS_Acch* pwi) {
     bool sp10 = false;
     cM3dGCyl* sp114 = pwi->GetWallBmdCylP();
@@ -1777,6 +1834,28 @@ bool dBgWKCol::WallCorrect(dBgS_Acch* pwi) {
     if (spFC >= spF8) {
         return false;
     }
+
+#if TARGET_VITA
+    JudgedTriangles judged;
+
+    // Where a wall is hit, the distance to its plane is between nothing and twice the radius. The corners of a triangle,
+    // which take much longer, are only needed for those.
+    const auto reaches = [&](const KC_PrismData* triangle, const Vec& normal, f32 scale) {
+        const Vec& corner = m_pkc_head->m_pos_data[triangle->pos_i];
+        for (int i = 0; i < pwi->GetTblSize(); i++) {
+            const f32 radius = pwi->GetWallR(i);
+            Vec out = {normal.x * (scale * radius), 0.0f, normal.z * (scale * radius)};
+            const f32 height = pwi->ChkWallHDirect(i) ? pwi->GetWallHDirect(i) :
+                pwi->GetWallAddY(out) + (pwi->GetPos()->y + pwi->GetWallH(i)) - pwi->GetSpeedY();
+            const f32 distance = scale * (normal.x * (pwi->GetCx() - corner.x) + normal.y * (height - corner.y) +
+                                          normal.z * (pwi->GetCz() - corner.z));
+            if (distance > -1.0f && distance < 2.0f * radius + 1.0f) {
+                return true;
+            }
+        }
+        return false;
+    };
+#endif
 
     BE(u16)* spF4 = NULL;
     BE(u16)* spF0 = NULL;
@@ -1865,6 +1944,12 @@ bool dBgWKCol::WallCorrect(dBgS_Acch* pwi) {
                 }
 
                 while (*++p_prismlist != 0) {
+#if TARGET_VITA
+                    if ((m_kinds[*p_prismlist] & (Kind_Floor | Kind_Upright)) != Kind_Upright || judged.holds(*p_prismlist)) {
+                        continue;
+                    }
+                    judged.add(*p_prismlist);
+#endif
                     KC_PrismData* sp9C = (KC_PrismData*)getPrismData(*p_prismlist);
                     Vec* sp98 = m_pkc_head->m_nrm_data + sp9C->fnrm_i;
                     if (cBgW_CheckBGround(sp98->y)) {
@@ -1875,6 +1960,12 @@ bool dBgWKCol::WallCorrect(dBgS_Acch* pwi) {
                     if (cM3d_IsZero(sp94)) {
                         continue;
                     }
+
+#if TARGET_VITA
+                    if (!reaches(sp9C, *sp98, 1.0f / sp94)) {
+                        continue;
+                    }
+#endif
 
                     dBgPc adStack_58;
                     getPolyCode(*p_prismlist, &adStack_58);
@@ -2018,6 +2109,9 @@ bool dBgWKCol::WallCorrect(dBgS_Acch* pwi) {
                             JUT_ASSERT(0x98d, -INF < pwi->GetPos()->x && pwi->GetPos()->x < INF);
                             JUT_ASSERT(0x98f, -INF < pwi->GetPos()->z && pwi->GetPos()->z < INF);
                             pwi->CalcMovePosWork();
+#if TARGET_VITA
+                            judged.forget();
+#endif
                             pwi->SetWallCirHit(cir_index);
                             pwi->SetWallPolyIndex(cir_index, *p_prismlist);
                             s16 sp16 = cM_atan2s(sp98->x, sp98->z);
@@ -2056,6 +2150,9 @@ bool dBgWKCol::WallCorrect(dBgS_Acch* pwi) {
                                 JUT_ASSERT(0x9d7, -INF < pwi->GetPos()->z && pwi->GetPos()->z < INF);
 
                                 pwi->CalcMovePosWork();
+#if TARGET_VITA
+                                judged.forget();
+#endif
                                 pwi->SetWallCirHit(cir_index);
                                 pwi->SetWallPolyIndex(cir_index, *p_prismlist);
                                 s16 sp14 = cM_atan2s(sp98->x, sp98->z);
@@ -2082,6 +2179,9 @@ bool dBgWKCol::WallCorrect(dBgS_Acch* pwi) {
                                 JUT_ASSERT(0xa0c, -INF < pwi->GetPos()->z && pwi->GetPos()->z < INF);
 
                                 pwi->CalcMovePosWork();
+#if TARGET_VITA
+                                judged.forget();
+#endif
                                 pwi->SetWallCirHit(cir_index);
                                 pwi->SetWallPolyIndex(cir_index, *p_prismlist);
                                 s16 sp12 = cM_atan2s(sp98->x, sp98->z);
@@ -2162,6 +2262,11 @@ bool dBgWKCol::RoofChk(dBgS_RoofChk* param_0) {
         int sp0C;
 
         while (*++p_prismlist != 0) {
+#if TARGET_VITA
+            if (!(m_kinds[*p_prismlist] & Kind_Roof)) {
+                continue;
+            }
+#endif
             sp1C = getPrismData(p_prismlist[0]);
             sp18 = m_pkc_head->m_nrm_data + sp1C->fnrm_i;
             if (cBgW_CheckBRoof(sp18->y)) {
@@ -2280,15 +2385,32 @@ bool dBgWKCol::SplGrpChk(dBgS_SplGrpChk* param_0) {
 
         BE(u16)* p_prismlist = (BE(u16)*)(block + (idx & 0x7fffffff));
         while (*++p_prismlist != 0) {
+#if TARGET_VITA
+            if (!(m_kinds[*p_prismlist] & Kind_Above)) {
+                continue;
+            }
+#endif
             KC_PrismData* sp18 = getPrismData(*p_prismlist);
             Vec* sp14 = m_pkc_head->m_nrm_data + sp18->fnrm_i;
             if (!(sp14->y <= 0.0f) && !cM3d_IsZero(sp14->y)) {
+#if TARGET_VITA
+                // Few triangles are above or below, so what they are made of comes last
+                const auto passes = [&] {
+                    dBgPc code;
+                    getPolyCode(*p_prismlist, &code);
+                    cXyz normal = *sp14;
+                    return !chkPolyThrough(&code, param_0->GetPolyPassChk(), param_0->GetGrpPassChk(), normal);
+                };
+                {
+#else
+                const auto passes = [] { return true; };
                 dBgPc sp64;
                 getPolyCode(*p_prismlist, &sp64);
                 cXyz sp4C = *sp14;
                 if (!chkPolyThrough(&sp64, param_0->GetPolyPassChk(),
                                     param_0->GetGrpPassChk(), sp4C))
                 {
+#endif
                     Vec* sp10 = m_pkc_head->m_pos_data + sp18->pos_i;
                     cXyz sp40;
                     sp40.x = sp3C->x - sp10->x;
@@ -2313,7 +2435,7 @@ bool dBgWKCol::SplGrpChk(dBgS_SplGrpChk* param_0) {
 
                     f32 tmp_height_kcw = sp40.y + sp10->y;
                     if (param_0->GetHeight() < tmp_height_kcw && sp3C->y < tmp_height_kcw &&
-                        param_0->GetRoof() > tmp_height_kcw)
+                        param_0->GetRoof() > tmp_height_kcw && passes())
                     {
                         param_0->SetHeight(tmp_height_kcw);
                         param_0->SetPolyIndex(*p_prismlist);

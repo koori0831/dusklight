@@ -36,6 +36,57 @@ static void dummy() {
 }
 #endif
 
+#if TARGET_VITA
+// These change two columns, one column or none of the others, where the product of two whole matrices would first wait
+// for the second one to be written. The sums are those of the product without its zeros, so the results are the same.
+
+static inline void rotateColumns(Mtx mtx, int first, int second, s16 angle) {
+    const f32 cos = JMASCos(angle), sin = JMASSin(angle);
+    for (int i = 0; i < 3; i++) {
+        const f32 a = mtx[i][first], b = mtx[i][second];
+        mtx[i][first] = a * cos + b * sin;
+        mtx[i][second] = b * cos - a * sin;
+    }
+}
+
+void mDoMtx_XrotM(Mtx mtx, s16 x) { rotateColumns(mtx, 1, 2, x); }
+void mDoMtx_YrotM(Mtx mtx, s16 y) { rotateColumns(mtx, 2, 0, y); }
+void mDoMtx_ZrotM(Mtx mtx, s16 z) { rotateColumns(mtx, 0, 1, z); }
+
+void mDoMtx_XYZrotM(Mtx mtx, s16 x, s16 y, s16 z) {
+    if (z != 0) {
+        mDoMtx_ZrotM(mtx, z);
+    }
+    if (y != 0) {
+        mDoMtx_YrotM(mtx, y);
+    }
+    if (x != 0) {
+        mDoMtx_XrotM(mtx, x);
+    }
+}
+
+void mDoMtx_XYZrotS(Mtx mtx, s16 x, s16 y, s16 z) {
+    mDoMtx_ZrotS(mtx, z);
+    mDoMtx_XYZrotM(mtx, x, y, 0);
+}
+
+void mDoMtx_ZXYrotM(Mtx mtx, s16 x, s16 y, s16 z) {
+    if (y != 0) {
+        mDoMtx_YrotM(mtx, y);
+    }
+    if (x != 0) {
+        mDoMtx_XrotM(mtx, x);
+    }
+    if (z != 0) {
+        mDoMtx_ZrotM(mtx, z);
+    }
+}
+
+void mDoMtx_ZXYrotS(Mtx mtx, s16 x, s16 y, s16 z) {
+    mDoMtx_YrotS(mtx, y);
+    mDoMtx_ZXYrotM(mtx, x, 0, z);
+}
+#else
 void mDoMtx_XYZrotS(Mtx mtx, s16 x, s16 y, s16 z) {
     Mtx tmp;
     if (z != 0) {
@@ -110,6 +161,8 @@ void mDoMtx_ZXYrotM(Mtx mtx, s16 x, s16 y, s16 z) {
     }
 }
 
+#endif
+
 void mDoMtx_XrotS(Mtx mtx, s16 x) {
     f32 l_cos = JMASCos(x);
     f32 l_sin = JMASSin(x);
@@ -130,11 +183,13 @@ void mDoMtx_XrotS(Mtx mtx, s16 x) {
     mtx[2][3] = 0.0f;
 }
 
+#if !TARGET_VITA
 void mDoMtx_XrotM(Mtx mtx, s16 x) {
     Mtx tmp;
     mDoMtx_XrotS(tmp, x);
     mDoMtx_concat(mtx, tmp, mtx);
 }
+#endif
 
 /**
  * @brief Sets the given matrix to a rotation transformation around the Y-axis.
@@ -170,11 +225,13 @@ void mDoMtx_YrotS(Mtx mtx, s16 y) {
     mtx[2][3] = 0.0f;
 }
 
+#if !TARGET_VITA
 void mDoMtx_YrotM(Mtx mtx, s16 y) {
     Mtx tmp;
     mDoMtx_YrotS(tmp, y);
     mDoMtx_concat(mtx, tmp, mtx);
 }
+#endif
 
 void mDoMtx_ZrotS(Mtx mtx, s16 z) {
     f32 l_cos = JMASCos(z);
@@ -196,11 +253,13 @@ void mDoMtx_ZrotS(Mtx mtx, s16 z) {
     mtx[2][3] = 0.0f;
 }
 
+#if !TARGET_VITA
 void mDoMtx_ZrotM(Mtx mtx, s16 z) {
     Mtx tmp;
     mDoMtx_ZrotS(tmp, z);
     mDoMtx_concat(mtx, tmp, mtx);
 }
+#endif
 
 void mDoMtx_lookAt(Mtx mtx, Vec const* param_1, Vec const* param_2, s16 param_3) {
     cXyz stack_48(*(cXyz*)param_1);
@@ -363,9 +422,15 @@ void mDoMtx_stack_c::transS(cXyz const& param_0) {
 }
 
 void mDoMtx_stack_c::transM(f32 x, f32 y, f32 z) {
+#if TARGET_VITA
+    for (int i = 0; i < 3; i++) {
+        now[i][3] = now[i][0] * x + now[i][1] * y + now[i][2] * z + now[i][3];
+    }
+#else
     Mtx tmp;
     mDoMtx_trans(tmp, x, y, z);
     mDoMtx_concat(now, tmp, now);
+#endif
 }
 
 void mDoMtx_stack_c::transM(cXyz const& param_0) {
@@ -377,9 +442,17 @@ void mDoMtx_stack_c::scaleS(cXyz const& param_0) {
 }
 
 void mDoMtx_stack_c::scaleM(f32 x, f32 y, f32 z) {
+#if TARGET_VITA
+    for (int i = 0; i < 3; i++) {
+        now[i][0] *= x;
+        now[i][1] *= y;
+        now[i][2] *= z;
+    }
+#else
     Mtx tmp;
     mDoMtx_scale(tmp, x, y, z);
     mDoMtx_concat(now, tmp, now);
+#endif
 }
 
 void mDoMtx_stack_c::scaleM(cXyz const& param_0) {

@@ -509,9 +509,17 @@ void MtxTrans(f32 x_trans, f32 y_trans, f32 z_trans, u8 param_3) {
     if (param_3 == 0) {
         MTXTrans(*calc_mtx, x_trans, y_trans, z_trans);
     } else {
+#if TARGET_VITA
+        // The product changes one column
+        const MtxP now = *calc_mtx;
+        for (int i = 0; i < 3; i++) {
+            now[i][3] = now[i][0] * x_trans + now[i][1] * y_trans + now[i][2] * z_trans + now[i][3];
+        }
+#else
         Mtx mtx;
         MTXTrans(mtx, x_trans, y_trans, z_trans);
         MTXConcat(*calc_mtx, mtx, *calc_mtx);
+#endif
     }
 }
 
@@ -519,9 +527,18 @@ void MtxScale(f32 x_trans, f32 y_trans, f32 z_trans, u8 param_3) {
     if (param_3 == 0) {
         MTXScale(*calc_mtx, x_trans, y_trans, z_trans);
     } else {
+#if TARGET_VITA
+        const MtxP now = *calc_mtx;
+        for (int i = 0; i < 3; i++) {
+            now[i][0] *= x_trans;
+            now[i][1] *= y_trans;
+            now[i][2] *= z_trans;
+        }
+#else
         Mtx mtx;
         MTXScale(mtx, x_trans, y_trans, z_trans);
         MTXConcat(*calc_mtx, mtx, *calc_mtx);
+#endif
     }
 }
 

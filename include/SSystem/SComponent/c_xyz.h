@@ -30,6 +30,24 @@ struct cXyz : Vec {
         y = vec.y;
         z = vec.z;
     }
+#elif TARGET_VITA
+    // As below. The integer unit need not wait there for what the floating point unit found out.
+    // The same branches as below: the training data of the compiler counts them.
+#define VITA_IS_NAN(number) (__builtin_bit_cast(u32, number) << 1 > 0xFF000000u)
+    cXyz() {
+        if (VITA_IS_NAN(x)) {
+            x = 0.0f;
+        }
+        if (VITA_IS_NAN(y)) {
+            y = 0.0f;
+        }
+        if (VITA_IS_NAN(z)) {
+            z = 0.0f;
+        }
+    }
+#undef VITA_IS_NAN
+    ~cXyz() = default;
+    cXyz(const cXyz& vec) = default;
 #else
     cXyz() {
         if (std::isnan(x)) {
@@ -61,11 +79,19 @@ struct cXyz : Vec {
         this->z = vec.z;
         return *this;
     }
+#if TARGET_VITA
+    cXyz operator+(const Vec& vec) const { return cXyz(x + vec.x, y + vec.y, z + vec.z); }
+    cXyz operator-(const Vec& vec) const { return cXyz(x - vec.x, y - vec.y, z - vec.z); }
+    cXyz operator*(f32 scale) const { return cXyz(x * scale, y * scale, z * scale); }
+    cXyz operator*(const Vec& vec) const { return cXyz(x * vec.x, y * vec.y, z * vec.z); }
+    cXyz operator/(f32 scale) const { return *this * (1.0f / scale); }
+#else
     cXyz operator+(Vec const&) const;
     cXyz operator-(Vec const&) const;
     cXyz operator*(f32) const;
     cXyz operator*(Vec const&) const;
     cXyz operator/(f32) const;
+#endif
 
     void operator+=(f32 f) {
         x += f;

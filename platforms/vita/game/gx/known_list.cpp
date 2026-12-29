@@ -9,8 +9,7 @@
 namespace fifo = aurora::gx::fifo;
 
 void vita::KnownList::call(const void* list, u32 size) {
-    if (mState == State::New || fifo::in_display_list()) {
-        mState = State::Same;
+    if (fifo::in_display_list()) {
         GXCallDisplayList(list, size);
         return;
     }
@@ -23,7 +22,13 @@ void vita::KnownList::call(const void* list, u32 size) {
     }
     const u32 picture = gx::pictures_begun();
     fifo::write_u8(gx::CommandPrefix);
-    if (mState == State::Same || picture - mPicture > gx::PicturesToKeep / 2) {
+    if (mState == State::New) {
+        // As on the original the list stays as it is until the picture is drawn: its next content goes to another place
+        mState = State::Same;
+        fifo::write_u16(gx::CallCommand);
+        fifo::write_u32(u32(reinterpret_cast<uintptr_t>(list)));
+        fifo::write_u32(size);
+    } else if (mState == State::Same || picture - mPicture > gx::PicturesToKeep / 2) {
         static u32 s_lastNumber = 0;
         mNumber = ++s_lastNumber;
         mState = State::Sent;
