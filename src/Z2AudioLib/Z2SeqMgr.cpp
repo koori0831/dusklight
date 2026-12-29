@@ -11,6 +11,12 @@
 #include "Z2AudioLib/SpotName.h"
 #include "os_report.h"
 
+#if TARGET_VITA
+#include <vita/sound_guard.hpp>
+#else
+#define SOUND_GUARD()
+#endif
+
 #if TARGET_PC
 #include "dusk/audio.h"
 #include "dusk/version.hpp"
@@ -53,6 +59,7 @@ Z2SeqMgr::Z2SeqMgr() : JASGlobalInstance<Z2SeqMgr>(true) {
 }
 
 void Z2SeqMgr::bgmStart(u32 bgmID, u32 fadeTime, s32 param_2) {
+    SOUND_GUARD();
     DUSK_AUDIO_SKIP();
 
     switch (bgmID) {
@@ -154,6 +161,7 @@ void Z2SeqMgr::bgmStart(u32 bgmID, u32 fadeTime, s32 param_2) {
 }
 
 void Z2SeqMgr::bgmStop(u32 fadeTime, s32 param_1) {
+    SOUND_GUARD();
     if (mMainBgmHandle) {
         mMainBgmHandle->stop(fadeTime);
     }
@@ -171,6 +179,7 @@ void Z2SeqMgr::bgmStop(u32 fadeTime, s32 param_1) {
 }
 
 void Z2SeqMgr::subBgmStart(u32 bgmID) {
+    SOUND_GUARD();
     if (bgmID == -1) {
         return;
     }
@@ -376,6 +385,7 @@ void Z2SeqMgr::subBgmStart(u32 bgmID) {
 }
 
 void Z2SeqMgr::subBgmStop() {
+    SOUND_GUARD();
     switch (getSubBgmID()) {
     case Z2BGM_ITEM_GET:
     case Z2BGM_ITEM_GET_MINI:
@@ -515,6 +525,7 @@ static void dummy1() {
 }
 
 void Z2SeqMgr::bgmStreamPrepare(u32 bgmID) {
+    SOUND_GUARD();
     DUSK_AUDIO_SKIP();
 
     u32 bgmID2 = bgmID;
@@ -566,6 +577,7 @@ void Z2SeqMgr::bgmStreamPrepare(u32 bgmID) {
 
 
 bool Z2SeqMgr::bgmStreamCheckReady() {
+    SOUND_GUARD();
     if (mStreamBgmHandle) {
         return mStreamBgmHandle->isPrepared();
     } else {
@@ -574,6 +586,7 @@ bool Z2SeqMgr::bgmStreamCheckReady() {
 }
 
 void Z2SeqMgr::bgmStreamPlay() {
+    SOUND_GUARD();
     DUSK_AUDIO_SKIP();
     
     if (mStreamBgmHandle) {
@@ -597,6 +610,7 @@ void Z2SeqMgr::bgmStreamPlay() {
 }
 
 void Z2SeqMgr::bgmStreamStop(u32 fadeTime) {
+    SOUND_GUARD();
     if (getStreamBgmID() == 0x200003f || getStreamBgmID() == 0x200005c) {
         Z2GetStatusMgr()->setDemoName("force_end");
     }
@@ -609,6 +623,7 @@ void Z2SeqMgr::bgmStreamStop(u32 fadeTime) {
 }
 
 void Z2SeqMgr::changeBgmStatus(s32 status) {
+    SOUND_GUARD();
     if (mMainBgmHandle) {
         u32 moveTime = 0;
         bool mute;
@@ -1056,6 +1071,7 @@ void Z2SeqMgr::changeBgmStatus(s32 status) {
 }
 
 void Z2SeqMgr::changeSubBgmStatus(s32 status) {
+    SOUND_GUARD();
     if (!mSubBgmHandle) {
         return;
     }
@@ -1253,6 +1269,7 @@ void Z2SeqMgr::onVariantBgmJumpEnd(bool param_0) {
 }
 
 void Z2SeqMgr::changeFishingBgm(s32 param_0) {
+    SOUND_GUARD();
     switch (param_0) {
     case 0:
         if (getSubBgmID() == Z2BGM_FISHING_HIT) {
@@ -1288,6 +1305,7 @@ static void dummy2() {
 }
 
 void Z2SeqMgr::talkInBgm() {
+    SOUND_GUARD();
     if (getStreamBgmID() == 0x2000038 || getStreamBgmID() == 0x200007c || getMainBgmID() == Z2BGM_WCS_D01) {
         return;
     }
@@ -1296,14 +1314,17 @@ void Z2SeqMgr::talkInBgm() {
 }
 
 void Z2SeqMgr::talkOutBgm() {
+    SOUND_GUARD();
     mBgmPause.move(Z2Param::VOL_BGM_DEFAULT, 2);
 }
 
 void Z2SeqMgr::menuInBgm() {
+    SOUND_GUARD();
     mBgmPause.move(Z2Param::VOL_BGM_PAUSING, 2);
 }
 
 void Z2SeqMgr::menuOutBgm() {
+    SOUND_GUARD();
     mBgmPause.move(Z2Param::VOL_BGM_DEFAULT, 2);
 }
 
@@ -1383,6 +1404,7 @@ void Z2SeqMgr::fanfareFramework() {
 }
 
 void Z2SeqMgr::stopWolfHowlSong() {
+    SOUND_GUARD();
     switch (mFanfareID) {
     case Z2BGM_HOWL_TOBIKUSA:
     case Z2BGM_HOWL_UMAKUSA:
@@ -1427,6 +1449,7 @@ void Z2SeqMgr::stopWolfHowlSong() {
 }
 
 void Z2SeqMgr::setHeightVolMod(bool isVolMod, u32 fadeTime) {
+    SOUND_GUARD();
     mFlags.mHeightVolMod = isVolMod;
     if (!isVolMod) {
         field_0x84.fadeIn(fadeTime);
@@ -1434,6 +1457,7 @@ void Z2SeqMgr::setHeightVolMod(bool isVolMod, u32 fadeTime) {
 }
 
 void Z2SeqMgr::setTimeProcVolMod(bool isVolMod, u32 fadeTime) {
+    SOUND_GUARD();
     mFlags.mTimeProcVolMod = isVolMod;
 }
 
@@ -1585,6 +1609,7 @@ void Z2SeqMgr::processBgmFramework() {
 }
 
 bool Z2SeqMgr::checkBgmIDPlaying(u32 bgmID) {
+    SOUND_GUARD();
     if (getMainBgmID() == bgmID) {
         return true;
     }
@@ -1601,6 +1626,7 @@ bool Z2SeqMgr::checkBgmIDPlaying(u32 bgmID) {
 }
 
 f32 Z2SeqMgr::getChildTrackVolume(JAISoundHandle* handle, int trackId) {
+    SOUND_GUARD();
     JUT_ASSERT(2030, handle);
     f32 volume = 0.0f;
     if (*handle) {
@@ -1633,6 +1659,7 @@ static void dummy3() {
 
 void Z2SeqMgr::setChildTrackVolume(JAISoundHandle* handle, int trackId, f32 volume,
                                    u32 moveTime, f32 pan, f32 dolby) {
+    SOUND_GUARD();
     int r24;
     JUT_ASSERT(2064, handle);
     if (!*handle) {
@@ -1679,6 +1706,7 @@ void Z2SeqMgr::resetBattleBgmParams() {
 }
 
 void Z2SeqMgr::setBattleBgmOff(bool isBgmOff) {
+    SOUND_GUARD();
     if (mFlags.mBattleBgmOff != isBgmOff && isBgmOff &&
         (getSubBgmID() == Z2BGM_BATTLE_NORMAL || getSubBgmID() == Z2BGM_BATTLE_TWILIGHT))
     {
@@ -1689,6 +1717,7 @@ void Z2SeqMgr::setBattleBgmOff(bool isBgmOff) {
 }
 
 void Z2SeqMgr::setBattleSearched(bool isBattleSearched) {
+    SOUND_GUARD();
     if (!mFlags.mBattleBgmOff && Z2GetSceneMgr()->isSceneExist()
         && mFlags.mBattleSearched != isBattleSearched && mBattleSeqState != 3)
     {
@@ -1714,6 +1743,7 @@ void Z2SeqMgr::setBattleDistIgnore(bool isBattleDistIgnore) {
 }
 
 void Z2SeqMgr::setBattleGhostMute(bool isBattleGhostMute) {
+    SOUND_GUARD();
     if (getSubBgmID() == Z2BGM_BATTLE_NORMAL) {
         if (isBattleGhostMute) {
             mSubBgmMaster.move(1.0f, 5);
@@ -1724,6 +1754,7 @@ void Z2SeqMgr::setBattleGhostMute(bool isBattleGhostMute) {
 }
 
 void Z2SeqMgr::setBattleDistState(u8 state) {
+    SOUND_GUARD();
     if (!mFlags.mBattleBgmOff && Z2GetSceneMgr()->isSceneExist()) {
         if (!mFlags.mBattleDistIgnore) {
             if (state < 2 && mBattleSeqCount != 0) {
@@ -1797,6 +1828,7 @@ void Z2SeqMgr::setBattleDistState(u8 state) {
 }
 
 void Z2SeqMgr::setBattleSeqState(u8 state) {
+    SOUND_GUARD();
     if (mFlags.mBattleBgmOff) {
         return;
     }
@@ -1847,6 +1879,7 @@ void Z2SeqMgr::setBattleSeqState(u8 state) {
 }
 
 void Z2SeqMgr::setBattleLastHit(u8 lastHit) {
+    SOUND_GUARD();
     if (getSubBgmID() == Z2BGM_BATTLE_NORMAL) {
         setBattleDistIgnore(true);
         mSubBgmMaster.move(Z2Param::ENEMY_LASTHIT_MUTE_VOLUME, Z2Param::ENDING_BLOW_VOL_DOWN_TIME);
@@ -1903,6 +1936,7 @@ void Z2SeqMgr::battleBgmFramework() {
 }
 
 void Z2SeqMgr::startBattleBgm(bool isFadeIn) {
+    SOUND_GUARD();
     if (mFlags.mBattleBgmOff) {
         return;
     }
@@ -1972,6 +2006,7 @@ void Z2SeqMgr::startBattleBgm(bool isFadeIn) {
 }
 
 void Z2SeqMgr::stopBattleBgm(u8 subFadeoutTime, u8 mainFadeinTime) {
+    SOUND_GUARD();
     if (mBattleSeqCount) {
         return;
     }
@@ -2014,6 +2049,7 @@ void Z2SeqMgr::stopBattleBgm(u8 subFadeoutTime, u8 mainFadeinTime) {
 }
 
 void Z2SeqMgr::fieldBgmStart() {
+    SOUND_GUARD();
     if (Z2GetSceneMgr()->isSceneExist() && mFlags.mFieldBgmPlay) {
         if (Z2GetStatusMgr()->checkDayTime()) {
             Z2GetSoundMgr()->startSound(Z2BGM_FIELD_LINK_DAY, &mMainBgmHandle, NULL);
@@ -2037,6 +2073,7 @@ void Z2SeqMgr::fieldBgmStart() {
 }
 
 void Z2SeqMgr::fieldRidingMute() {
+    SOUND_GUARD();
     f32 volume1, volume2;
     if (Z2GetSceneMgr()->isSceneExist() && mMainBgmHandle) {
         if (mFlags.mRiding) {

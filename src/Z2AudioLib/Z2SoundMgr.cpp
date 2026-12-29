@@ -11,6 +11,12 @@
 #include "d/d_com_inf_game.h"
 #include "dusk/mods/svc/audio_res/bst.hpp"
 
+#if TARGET_VITA
+#include <vita/sound_guard.hpp>
+#else
+#define SOUND_GUARD()
+#endif
+
 #if PLATFORM_WII || PLATFORM_SHIELD
 #include "Z2AudioCS/Z2AudioCS.h"
 #endif
@@ -118,6 +124,7 @@ Z2SoundMgr::Z2SoundMgr() :
 }
 
 bool Z2SoundMgr::startSound(JAISoundID soundID, JAISoundHandle* handle, const JGeometry::TVec3<f32>* posPtr) {
+    SOUND_GUARD();
     DUSK_AUDIO_SKIP(true);
     IF_DUSK(using namespace dusk::mods::svc::audio_res::bst);
 
@@ -261,6 +268,7 @@ void Z2SoundMgr::setFilterOff(JAISound* sound) {
 }
 
 void Z2SoundMgr::resetFilterAll() {
+    SOUND_GUARD();
     int i = 1;
     if (Z2Param::SYSTEM_SE_USE_DARK_SE_SETTING) {
         i = 0;
@@ -321,11 +329,13 @@ void Z2SoundMgr::mixOut() {
 }
 
 void Z2SoundMgr::framework() {
+    SOUND_GUARD();
     calc();
     mixOut();
 }
 
 void Z2SoundMgr::pauseAllGameSound(bool paused) {
+    SOUND_GUARD();
     seMgr_.getCategory(0)->pause(paused);
     seMgr_.getCategory(1)->pause(paused);
     seMgr_.getCategory(2)->pause(paused);
@@ -351,12 +361,14 @@ void Z2SoundMgr::pauseAllGameSound(bool paused) {
 }
 
 void Z2SoundMgr::stopSoundID(JAISoundID soundID) {
+    SOUND_GUARD();
     seMgr_.stopSoundID(soundID);
     seqMgr_.stopSoundID(soundID);
     streamMgr_.stopSoundID(soundID);
 }
 
 void Z2SoundMgr::stopSync() {
+    SOUND_GUARD();
     stop();
     while (seMgr_.getNumActiveSe() > 0 || seqMgr_.getNumActiveSeqs() > 0) {
         calc();
@@ -369,12 +381,14 @@ void Z2SoundMgr::stopSync() {
 }
 
 void Z2SoundMgr::stop() {
+    SOUND_GUARD();
     seMgr_.stop();
     seqMgr_.stop();
     streamMgr_.stop();
 }
 
 void Z2SoundMgr::initParams() {
+    SOUND_GUARD();
     JUT_ASSERT(613, ! seMgr_.isActive());
     JUT_ASSERT(614, ! seqMgr_.isActive());
 
@@ -384,6 +398,7 @@ void Z2SoundMgr::initParams() {
 }
 
 void Z2SoundMgr::multiVolumeSoundID(JAISoundID soundID, f32 volume) {
+    SOUND_GUARD();
     if (!soundID.isAnonymous() && Z2GetSoundInfo()->getSoundType(soundID) == 0) {
         int category = Z2GetSoundInfo()->getCategory(soundID);
         for (JSULink<JAISe>* link = seMgr_.getCategory(category)->getSeList()->getFirst(); link != NULL; link = link->getNext()) {
@@ -395,6 +410,7 @@ void Z2SoundMgr::multiVolumeSoundID(JAISoundID soundID, f32 volume) {
 }
 
 bool Z2SoundMgr::isPlayingSoundID(JAISoundID soundID) {
+    SOUND_GUARD();
     if (soundID.isAnonymous()) {
         return false;
     }

@@ -15,6 +15,12 @@
 #include "Z2AudioLib/Z2Param.h"
 #include "Z2AudioLib/Z2SoundHandles.h"
 
+#if TARGET_VITA
+#include <vita/sound_guard.hpp>
+#else
+#define SOUND_GUARD()
+#endif
+
 #if PLATFORM_WII || PLATFORM_SHIELD
 #include "Z2AudioCS/Z2AudioCS.h"
 #endif
@@ -136,7 +142,11 @@ void Z2AudioMgr::init(JKRSolidHeap* heap, u32 memSize, void* baaData, JKRArchive
 
     sectionHeap->finishBuild();
     initSe();
+#if TARGET_VITA
+    JASSeqParser::registerSeqCallback(vita::on_sequence_command);
+#else
     JASSeqParser::registerSeqCallback(seqCallback);
+#endif
 
     #if DEBUG
     mDebugSys.initSoundHioNode();
@@ -170,6 +180,7 @@ void Z2AudioMgr::zeldaGFrameWork() {
 }
 
 void Z2AudioMgr::gframeProcess() {
+    SOUND_GUARD();
     zeldaGFrameWork();
 
     if (mResettingFlag && mAudioReseter.checkDone()) {
@@ -222,6 +233,7 @@ bool Z2AudioMgr::startSound(JAISoundID soundID, JAISoundHandle* handle,
 
 bool Z2AudioMgr::startLevelSound(JAISoundID soundID, JAISoundHandle* handle,
                                  const JGeometry::TVec3<f32>* posPtr) {
+    SOUND_GUARD();
     if (mResettingFlag) {
         return 0;
     }

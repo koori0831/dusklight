@@ -5,6 +5,12 @@
 #include "Z2AudioLib/Z2SeMgr.h"
 #include "JSystem/JMath/JMath.h"
 
+#if TARGET_VITA
+#include <vita/sound_guard.hpp>
+#else
+#define SOUND_GUARD()
+#endif
+
 struct Z2MdnPrm {
     struct Unit {
         u8 start;
@@ -344,6 +350,7 @@ Z2SpeechMgr2::Z2SpeechMgr2() : JASGlobalInstance<Z2SpeechMgr2>(true), random(0) 
 }
 
 void Z2SpeechMgr2::setString(const u16* s, s16 textNum, u8 speakerID, u16 mood) {
+    SOUND_GUARD();
     switch (speakerID) {
     case 0x13:
     case 0x15:
@@ -497,6 +504,7 @@ void Z2SpeechMgr2::setString(const u16* s, s16 textNum, u8 speakerID, u16 mood) 
 }
 
 void Z2SpeechMgr2::setTextCount(s16 textCount) {
+    SOUND_GUARD();
     if (mVoice != 99) {
         field_0x3ff = 0x0;
 
@@ -820,6 +828,7 @@ void Z2SpeechMgr2::framework() {
 }
 
 void Z2SpeechMgr2::playOneShotVoice(u8 speakerID, u16 param_1, Vec* posPtr, s8 param_3) {
+    SOUND_GUARD();
     if (speakerID == 0) {
         return;
     }
