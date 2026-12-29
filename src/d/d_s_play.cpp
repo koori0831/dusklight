@@ -69,6 +69,10 @@ static int dScnPly_Create(scene_class*);
 static int dScnPly_Delete(dScnPly_c*);
 static int dScnPly_IsDelete(dScnPly_c);
 static int dScnPly_Execute(dScnPly_c*);
+#ifdef VITA_SHOWCASE
+#include "../../platforms/vita/game/system/showcase.hpp"
+#endif
+
 static int dScnPly_Draw(dScnPly_c*);
 static int phase_00(dScnPly_c*);
 static int phase_00(dScnPly_c*);
@@ -663,6 +667,10 @@ static int dScnPly_Draw(dScnPly_c* i_this) {
         void* process = i->mpTagData;
         fpcM_Draw(process);
     }
+
+    #ifdef VITA_SHOWCASE
+    vita::showcase::draw();
+    #endif
 
     #if DEBUG
     fapGm_HIO_c::startCpuTimer();

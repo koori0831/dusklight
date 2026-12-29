@@ -60,12 +60,17 @@ Never pass it on, and keep it out of this repository.
 
 The compiler is a program for the ARM processor of the Vita. It runs in the emulator Unicorn, which the window
 offers to install, or `pip install unicorn==2.1.1` does. Later versions work too, but are about five times slower.
-The results are the same, byte for byte, as when the console compiles. All 930 shaders took half a minute on four
+The results are the same, byte for byte, as when the console compiles. A thousand shaders take half a minute on four
 cores. They stay in the folder `compiled_shaders` next to the new package, so only new ones take time again. In the
 package they are one file, `shaders.gxp`: the console needs a seventh of a second to open one.
 
 What to compile comes from `shaders.list`, in which the game notes on the console what shaders it ever needed. Build
 with such a list (`-DVITA_SHADER_LIST=...`), and the package also has the texts of these shaders for the tool.
+
+To play through the whole game for that list is not needed. A build with `-DVITA_SHOWCASE=ON` draws what the disc has:
+the line `24 show models` in `tour.txt` shows each model of the archives in `models.txt`, with the first, middle and last
+picture of its animations and in different light, `show effects` starts all particles, and `show screens` draws the panes of
+the archives in `screens.txt` (`game/system/showcase.cpp`). An emulator without a shader compiler does for this.
 
 A shader that is not in the package compiles on the console, in the background: what needs one appears a moment
 later the first time. That needs `ur0:data/libshacccg.suprx` there, too. The results are kept in
@@ -102,7 +107,18 @@ next time (`game/gx/draw_setups.cpp`). Panes of the display over the game that s
 (`game/gx/steady_commands.cpp`). Searches for an actor go through a compact list instead of the actors themselves
 (`game/system/process_list.cpp`).
 Of grass and flowers the game sends only the place and the color of each one: the drawing thread makes their
-triangles (`game/gx/leaves.cpp`).
+triangles (`game/gx/leaves.cpp`). The particles of an emitter are one draw, too, and so are rain, snow, clouds and the
+dust of the twilight: the game sends a matrix and the colors of each one, the drawing thread its corners
+(`game/gx/particles.cpp`).
+
+While a room loads, its models go through the drawing thread without a picture, some with every frame. Then their meshes
+and textures are there when the room appears (`game/system/prepare.cpp`). The shadow of a character that just came may
+be complete a few frames later.
+
+Sequences of sounds call back into the game on the thread of the sound. `game/system/sound_guard.cpp` keeps that apart
+from what the game does with sounds at the same time.
+
+Dusklight can draw pictures between two steps of the game. The Vita has no time for that, and all of it is compiled out.
 
 The JPEG hardware decodes the pictures of movies (`game/system/movie.cpp`).
 

@@ -10,6 +10,7 @@
 //     <second> float <message>        shows this message (hexadecimal) without a window
 //     <second> hint <action>          shows the button Z with the words of this action, 0 ends that
 //     <second> slow <step> <picture>  makes the console slower by these milliseconds
+//     <second> show <what>            shows all models, effects or screens, see showcase.hpp
 //     <second> hurry <on>             1 plays as fast as the console can, 0 at the normal speed
 //
 // The seconds count steps of the game (30 a second), not real time, so that a slow build sees the
@@ -20,6 +21,7 @@
 #include "d/d_meter2_info.h"
 #include "dusk/logging.h"
 #include "log.hpp"
+#include "showcase.hpp"
 
 #include <cstdio>
 #include <string>
@@ -30,7 +32,7 @@
 namespace {
 
 struct Stop {
-    enum class Kind { Warp, Stick, Camera, Hold, Items, Wolf, Float, Hint, Slow, Hurry } kind;
+    enum class Kind { Warp, Stick, Camera, Hold, Items, Wolf, Float, Hint, Slow, Hurry, Show } kind;
     int tick;
     std::string stage;
     int x = 0, y = 0, layer = -1;
@@ -101,6 +103,9 @@ void vita::tour::load() {
             stop.kind = Stop::Kind::Slow;
         } else if (std::sscanf(line, "%f hurry %d", &second, &stop.x) == 2) {
             stop.kind = Stop::Kind::Hurry;
+        } else if (std::sscanf(line, "%f show %8s", &second, stage) == 2) {
+            stop.kind = Stop::Kind::Show;
+            stop.stage = stage;
         } else {
             continue;
         }
@@ -125,6 +130,7 @@ void vita::tour::step() {
         case Stop::Kind::Hint: s_hint = static_cast<u8>(stop.x); break;
         case Stop::Kind::Slow: vita::pace::slow_down(stop.x * 1000, stop.y * 1000); break;
         case Stop::Kind::Hurry: vita::pace::hurry(stop.x != 0); break;
+        case Stop::Kind::Show: vita::showcase::start(stop.stage); break;
         }
     }
     if (s_hint != 0) {
