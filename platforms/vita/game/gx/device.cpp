@@ -335,8 +335,8 @@ bool begin_scene(Target& target, bool withDepth) {
     return true;
 }
 
-void kick_scene(SceneKind kind) {
-    const SceGxmNotification done = scene_done(kind);
+void kick_scene(SceneKind kind, const Target& target) {
+    const SceGxmNotification done = scene_done(kind, target.width, target.height);
     if (check(sceGxmEndScene(s_context, nullptr, &done), "sceGxmEndScene")) {
         scene_kicked();
         s_lastScene = done;
@@ -346,7 +346,7 @@ void kick_scene(SceneKind kind) {
 void end_scene() {
     if (s_inScene) {
         const Working working(Work::Scenes);
-        kick_scene(s_target != &s_screen ? SceneKind::Offscreen : std::exchange(s_firstScene, false) ? SceneKind::World : SceneKind::Rest);
+        kick_scene(s_target != &s_screen ? SceneKind::Offscreen : std::exchange(s_firstScene, false) ? SceneKind::World : SceneKind::Rest, *s_target);
         s_inScene = false;
         s_target->depthStored = s_target->storesDepth;
         s_target->masked = s_masked;
@@ -857,7 +857,7 @@ bool begin_texture_scene(GpuTexture& texture) noexcept {
 }
 
 void end_texture_scene() noexcept {
-    kick_scene(SceneKind::Texture);
+    kick_scene(SceneKind::Texture, s_textureTarget);
     s_inTextureScene = false;
     s_bound = {};
 }

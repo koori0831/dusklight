@@ -49,6 +49,7 @@
 #include <string_view>
 
 #include "../gx/renderer.hpp"
+#include "counters.hpp"
 #include "host.hpp"
 #include "log.hpp"
 #include "mods.hpp"
@@ -248,6 +249,7 @@ int game_thread(SceSize, void*) {
     vita::tour::load();
     vita::pace::load();
     vita::start_watcher();
+    vita::measure_memory();
     DuskLog.info("The game starts");
     dusk::game_clock::initialize();
     while (dusk::IsRunning) {
@@ -257,6 +259,7 @@ int game_thread(SceSize, void*) {
             vita::gx::add_idle_time(vita::pace::take_idle_time());
             aurora_end_frame();
             vita::profile::count_frame();
+            vita::count_waits(vita::MeasuredThread::Game);
             vita::picture_ends();
             vita::write_training();
         }

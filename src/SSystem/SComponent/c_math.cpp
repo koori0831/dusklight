@@ -190,6 +190,15 @@ f32 cM_atan2f(f32 y, f32 x) {
     return ret;
 }
 
+/** What is behind the point of a small number. */
+static f32 fraction(f32 value) {
+#if TARGET_VITA
+    return fabsf(value - static_cast<f32>(static_cast<s32>(value)));
+#else
+    return fabsf(fmodf(value, 1.0));
+#endif
+}
+
 static s32 r0;
 
 static s32 r1;
@@ -212,7 +221,7 @@ f32 cM_rnd() {
     r2 = (r2 * 170) % 30323;
 
     f32 var_f31 = r0 / 30269.0f + r1 / 30307.0f + r2 / 30323.0f;
-    return fabsf(fmodf(var_f31, 1.0));
+    return fraction(var_f31);
 }
 
 /**
@@ -251,7 +260,7 @@ f32 cM_rnd2() {
     r22 = (r22 * 170) % 30323;
 
     f32 var_f31 = r02 / 30269.0f + r12 / 30307.0f + r22 / 30323.0f;
-    return fabsf(fmodf(var_f31, 1.0));
+    return fraction(var_f31);
 }
 
 f32 cM_rndF2(f32 max) {

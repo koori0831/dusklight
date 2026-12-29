@@ -132,7 +132,8 @@ with the name `every_picture` in `ux0:data/dusklight_vita` turns that off.
 both cores and the GPU, what the drawing and each kind of scene took, the parts of the game that took the most, and how
 many draws, meshes and shaders there were. The drawing time is there twice: by the kind of work, and by the part of the
 picture that it was for. When one picture takes more than 75 ms, a line tells what the game and the drawing were seen
-doing in that time (`game/system/watcher.cpp`). A file with the name `verbose` next to it adds the reports of the game
+doing in that time (`game/system/watcher.cpp`). The processor's own counters tell what both threads wait for: code, data,
+page tables (`game/system/counters.cpp`). A console may refuse them, which the log tells as well. A file with the name `verbose` next to it adds the reports of the game
 itself. The log of the time before is kept as `dusklight_last.log`.
 
 A file `tour.txt` makes the game visit places by itself, to compare two builds at the same spots.

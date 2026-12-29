@@ -9,6 +9,7 @@
 #include <atomic>
 #include <numeric>
 
+#include "../system/counters.hpp"
 #include "../system/log.hpp"
 #include "device.hpp"
 #include "draw.hpp"
@@ -61,6 +62,15 @@ void write_report(uint64_t now) {
     Log.info("GPU: {:.1f} ms for the world, {:.1f} for the rest of the picture, {:.1f} for shadows and the map, {:.1f} for copies and effects. The most for one "
              "picture: {:.1f}",
              gpu(SceneKind::World), gpu(SceneKind::Rest), gpu(SceneKind::Offscreen), gpu(SceneKind::Texture), float(s_report.mostGpu) / 1000);
+    if (const std::vector<SceneTimes> targets = take_scene_times(); !targets.empty()) {
+        constexpr std::array<const char*, SceneKinds> Names = {"world", "rest", "shadows and map", "copies"};
+        std::string text;
+        for (const SceneTimes& target : targets) {
+            fmt::format_to(std::back_inserter(text), "{}{} {}x{} {:.2f} ({:.1f} times)", text.empty() ? "" : ", ", Names[uint32_t(target.kind)],
+                           target.width, target.height, time(target.time), each(target.count));
+        }
+        Log.info("GPU by target: {}", text);
+    }
     const std::array<float, Works> times = take_work_times();
     const auto work = [&](Work part) { return times[uint32_t(part)] / 1000; };
     Log.info("drawing {:.1f} ms: commands {:.1f}, states {:.1f}, textures {:.1f}, uniforms {:.1f}, vertices {:.1f}, meshes {:.1f}, calls {:.1f}, "
@@ -147,6 +157,7 @@ void last_job() {
     flush_draws();
     finish_frame();
     add_to_report();
+    count_waits(MeasuredThread::Drawing);
 }
 
 }  // namespace
