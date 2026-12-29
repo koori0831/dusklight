@@ -1,3 +1,4 @@
+#if !TARGET_VITA
 #include "particle.h"
 
 #include "frame_interpolation.h"
@@ -338,3 +339,4 @@ EmitterDraw::~EmitterDraw() {
 }
 
 }  // namespace dusk::interp::particle
+#endif

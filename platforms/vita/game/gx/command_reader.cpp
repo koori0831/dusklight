@@ -22,6 +22,7 @@
 #include "gx/regs.hpp"
 #include "internal.hpp"
 #include "leaves.hpp"
+#include "particles.hpp"
 #include "mesh.hpp"
 #include "registers.hpp"
 #include "stored_list.hpp"
@@ -246,6 +247,33 @@ void readAurora(ByteReader& reader) noexcept {
         draw_leaves(call);
         break;
     }
+    case ParticlesCommand: {
+        ParticleCall call{};
+        call.particleBytes = reader.read<uint8_t>();
+        call.cornerCount = reader.read<uint8_t>();
+        call.count = reader.read<uint32_t>();
+        reader.skip(reader.read<uint8_t>());
+        call.corners = reader.take(call.cornerCount * sizeof(ParticleBatch::Corner)).data();
+        call.particles = reader.take(call.count * call.particleBytes).data();
+        draw_particles(call);
+        break;
+    }
+    case PrepareCommand:
+        s_lights.size = 0;
+        switch (PrepareStep(reader.read<uint8_t>())) {
+        case PrepareStep::Begin:
+            start_preparing();
+            break;
+        case PrepareStep::WithoutLastStage:
+            g_gxState.numTevStages -= g_gxState.numTevStages > 1;
+            g_gxState.numTexGens -= g_gxState.numTexGens > 0;
+            g_gxState.dirty |= DirtyPipeline;
+            break;
+        case PrepareStep::End:
+            end_preparing_draws();
+            break;
+        }
+        break;
     case LateCopyCommand:
         let_copy_wait();
         break;

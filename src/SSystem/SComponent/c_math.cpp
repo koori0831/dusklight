@@ -131,6 +131,17 @@ u16 U_GetAtanTable(f32 f0, f32 f1) {
 
 s16 cM_atan2s(f32 y, f32 x) {
     u32 ret;
+#if TARGET_VITA
+    // As below, with one division in one place
+    if (!cM3d_IsZero(y) && !cM3d_IsZero(x)) {
+        const f32 up = std::fabs(y), right = std::fabs(x);
+        const bool flat = right >= up;
+        const u32 idx = std::min<u32>(std::max<s32>((flat ? up / right : right / up) * 0x400, 0), 0x400);
+        const u32 turn = atntable[idx], quarter = flat ? (x >= 0.0f ? 0 : 0x8000) : (y >= 0.0f ? 0x4000 : 0xC000);
+        // Counts on from there where the signs are the same and it is flat, or neither
+        return quarter + (flat == ((x >= 0.0f) == (y >= 0.0f)) ? turn : -turn);
+    }
+#endif
     if (cM3d_IsZero(y)) {
         if (x >= 0.0f) {
             ret = 0;

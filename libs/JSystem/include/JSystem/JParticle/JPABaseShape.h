@@ -4,6 +4,13 @@
 #include <gx.h>
 
 #if TARGET_PC
+#if TARGET_VITA
+namespace vita {
+class ParticleBatch;
+struct Particle;
+}
+#endif
+
 struct ParticleDrawCtx {
     bool batch;     // off = immediate mode
     bool useTexMtx; // UVs transformed by texMtx
@@ -13,6 +20,10 @@ struct ParticleDrawCtx {
     Mtx texMtx;
     GXColor clr0;
     GXColor clr1;
+#if TARGET_VITA
+    vita::ParticleBatch* batches; // that the particle goes to, or null
+    vita::Particle* added;        // still without its colors
+#endif
 };
 #endif
 

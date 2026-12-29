@@ -93,8 +93,12 @@ const FrameTiming& advance() {
     };
 
     const float timeScale = aurora::time::scale();
+#if TARGET_VITA
+    constexpr bool interpolating = false;  // see dusk/interp/frame_interpolation.h
+#else
     const bool interpolating =
         getSettings().game.enableFrameInterpolation.getValue() != FrameInterpMode::Off;
+#endif
     const bool separatePresentation = interpolating || timeScale != 1.0f;
     out.interpolating = interpolating;
     out.separatePresentation = separatePresentation;

@@ -22,6 +22,11 @@ constexpr uint16_t LeavesCommand = 0x7F06;   // u32: LeafTemplate, u32: Vec*, u3
 constexpr uint16_t StoreListCommand = 0x7F07; // u32: number, u32: size, and the commands of a list to keep and to run, see stored_list.hpp
 constexpr uint16_t RunListCommand = 0x7F08;   // u32: number
 constexpr uint16_t PartCommand = 0x7F09;      // u32: address of a name or 0, see start_part
+/** u8: bytes of a particle, u8: corners, u32: count, u8: length of a gap, the gap, the corners and the particles, see particles.hpp */
+constexpr uint16_t ParticlesCommand = 0x7F0A;
+
+enum class PrepareStep : uint8_t { End, Begin, WithoutLastStage };
+constexpr uint16_t PrepareCommand = 0x7F0B;   // u8: PrepareStep
 
 void start_drawing_thread();
 
@@ -32,6 +37,15 @@ void wait_for_drawing_thread() noexcept;
 
 /** The commands from here on belong to a part of the picture whose time the log gives. Null: not to any. */
 void start_part(const char* name) noexcept;
+
+/**
+ * Lists of draws in between show nothing: the drawing thread only makes what it needs to draw them later. Whatever
+ * the commands in between set is as before at the end.
+ */
+void begin_preparing() noexcept;
+void end_preparing() noexcept;
+/** Takes the last stage and its coordinate from the material that is set. */
+void prepare_without_last_stage() noexcept;
 
 /** Microseconds that the drawing thread has waited for the game. Only for that thread. */
 uint32_t all_waiting_time() noexcept;

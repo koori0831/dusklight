@@ -6,8 +6,6 @@
 #include <cstring>
 #include <unordered_map>
 
-#include <xxhash.h>
-
 #include "command_reader.hpp"
 #include "device.hpp"
 #include "gx/gx.hpp"
@@ -101,28 +99,44 @@ void examine(Shape& shape, const ShapeList& list) {
     });
 }
 
-/** Gives vertices that are the same byte for byte the same number. */
+/** Gives vertices that are the same byte for byte the same number. The memory stays for the next mesh. */
 class VertexSet {
 public:
-    VertexSet(uint32_t size, uint32_t most) : mSize(size) {
+    void start(uint32_t size, uint32_t most) {
+        mSize = size;
+        mCount = 0;
         uint32_t places = 64;
         while (places < most * 2) {
             places *= 2;
         }
+        mMask = places - 1;
         mPlaces.assign(places, 0);
-        mVertices.reserve(size_t(most) * size);
+        mVertices.resize(size_t(most) * size + sizeof(uint32_t));
     }
 
     uint32_t add(const uint8_t* vertex) {
-        const uint32_t mask = uint32_t(mPlaces.size()) - 1;
-        for (uint32_t place = uint32_t(XXH3_64bits(vertex, mSize)) & mask;; place = (place + 1) & mask) {
-            uint32_t& number = mPlaces[place];
+        uint8_t* const next = mVertices.data() + size_t(mCount) * mSize;
+        uint32_t hash = 0;
+        uint32_t i = 0;
+        for (; i + 4 <= mSize; i += 4) {
+            uint32_t word;
+            std::memcpy(&word, vertex + i, 4);
+            std::memcpy(next + i, &word, 4);
+            hash = (hash ^ word) * 0x9E3779B1u;
+            hash ^= hash >> 15;
+        }
+        for (; i < mSize; i++) {
+            next[i] = vertex[i];
+            hash = (hash ^ vertex[i]) * 0x9E3779B1u;
+        }
+        hash ^= hash >> 13;
+        for (uint32_t place = hash & mMask;; place = (place + 1) & mMask) {
+            const uint32_t number = mPlaces[place];
             if (number == 0) {
-                mVertices.insert(mVertices.end(), vertex, vertex + mSize);
-                number = ++mCount;
+                mPlaces[place] = ++mCount;
                 return mCount - 1;
             }
-            if (std::memcmp(mVertices.data() + size_t(number - 1) * mSize, vertex, mSize) == 0) {
+            if (same(mVertices.data() + size_t(number - 1) * mSize, next)) {
                 return number - 1;
             }
         }
@@ -132,16 +146,36 @@ public:
     const uint8_t* data() const { return mVertices.data(); }
 
 private:
-    uint32_t mSize, mCount = 0;
+    bool same(const uint8_t* a, const uint8_t* b) const {
+        uint32_t i = 0;
+        for (; i + 4 <= mSize; i += 4) {
+            uint32_t x, y;
+            std::memcpy(&x, a + i, 4);
+            std::memcpy(&y, b + i, 4);
+            if (x != y) {
+                return false;
+            }
+        }
+        for (; i < mSize; i++) {
+            if (a[i] != b[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    uint32_t mSize = 0, mCount = 0, mMask = 0;
     std::vector<uint32_t> mPlaces;  // number of a vertex plus one
     std::vector<uint8_t> mVertices;
 };
 
 void build(Mesh& mesh, const Shape& shape, const ShapeList& list, const DrawState& state) {
-    VertexSet vertices(shape.vertexSize, shape.vertexCount);
-    std::vector<uint32_t> numbers;
-    std::vector<uint16_t> indices, triangles;
-    indices.reserve(shape.indexCount);
+    static VertexSet vertices;
+    static std::vector<uint32_t> numbers;
+    static std::vector<uint16_t> indices, triangles;
+    vertices.start(shape.vertexSize, shape.vertexCount);
+    indices.resize(shape.indexCount);
+    uint16_t* last = indices.data();
     read_draws(list, [&](const ListDraw& draw) {
         numbers.resize(draw.vertexCount);
         for (uint32_t i = 0; i < draw.vertexCount; i++) {
@@ -160,12 +194,14 @@ void build(Mesh& mesh, const Shape& shape, const ShapeList& list, const DrawStat
         }
         for (size_t i = 0; i < triangles.size(); i += 3) {
             const uint16_t a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
-            if (a != b && b != c && a != c) {
-                indices.insert(indices.end(), {a, b, c});
-            }
+            last[0] = a;
+            last[1] = b;
+            last[2] = c;
+            last += a != b && b != c && a != c ? 3 : 0;
         }
         return true;
     });
+    indices.resize(size_t(last - indices.data()));
     if (vertices.count() > MaxVertices || indices.empty()) {
         return;
     }
@@ -193,6 +229,20 @@ bool same_source(const Mesh::Source& a, const Mesh::Source& b) {
            a.pickedMatrix == b.pickedMatrix && a.arrays == b.arrays;
 }
 
+/** Those that may wait take no more than about 2 ms of a picture. */
+bool is_time_for(uint32_t listBytes) {
+    static uint32_t frame = 0, bytes = 0;
+    if (frame != frame_number()) {
+        frame = frame_number();
+        bytes = 0;
+    }
+    if (bytes != 0 && bytes + listBytes > 8 * 1024) {
+        return false;
+    }
+    bytes += listBytes;
+    return true;
+}
+
 }  // namespace
 
 Shape* find_shape(const ShapeList& list) noexcept {
@@ -205,21 +255,23 @@ Shape* find_shape(const ShapeList& list) noexcept {
     return shape.usable && shape.vertexSize == vertex_size(shape.format) ? &shape : nullptr;
 }
 
-const Mesh* find_mesh(Shape& shape, const ShapeList& list, const DrawState& state, const VertexLayout& layout, bool& isNew) noexcept {
+FoundMesh find_mesh(Shape& shape, const ShapeList& list, const DrawState& state, const VertexLayout& layout, bool mayWait) noexcept {
     Mesh::Source source{layout, {state.vertex->pickedMatrix[0], state.vertex->pickedMatrix[1], state.vertex->pickedMatrix[2]}, {}};
     for (uint32_t i = GX_VA_POS; i <= GX_VA_TEX7; i++) {
         const GXAttrType type = g_gxState.vtxDesc[i];
         source.arrays[i - GX_VA_POS] = type == GX_INDEX8 || type == GX_INDEX16 ? g_gxState.arrays[i].data : nullptr;
     }
     const auto found = std::find_if(shape.meshes.begin(), shape.meshes.end(), [&](const Mesh& mesh) { return same_source(mesh.source, source); });
-    isNew = found == shape.meshes.end();
-    if (!isNew) {
-        return found->vertices != nullptr ? &*found : nullptr;
+    if (found != shape.meshes.end()) {
+        return {found->vertices != nullptr ? &*found : nullptr, false, false};
+    }
+    if (mayWait && !is_time_for(list.size)) {
+        return {nullptr, false, true};
     }
     Mesh& mesh = shape.meshes.emplace_back();
     mesh.source = source;
     build(mesh, shape, list, state);
-    return mesh.vertices != nullptr ? &mesh : nullptr;
+    return {mesh.vertices != nullptr ? &mesh : nullptr, true, false};
 }
 
 void age_meshes() noexcept {

@@ -63,6 +63,7 @@
 
 #if TARGET_VITA
 #include <vita/effects.hpp>
+#include <vita/prepare.hpp>
 #include "d/d_kankyo_rain.h"
 #endif
 
@@ -2232,6 +2233,10 @@ int mDoGph_Painter() {
 
     j3dSys.drawInit();
     GXSetDither(GX_ENABLE);
+
+#if TARGET_VITA
+    vita::prepare::step(mDoGph_gInf_c::getFader()->getStatus() == JUTFader::None);
+#endif
 
     J2DOrthoGraph ortho(0.0f, 0.0f, FB_WIDTH, FB_HEIGHT, -1.0f, 1.0f);
     ortho.setOrtho(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(),

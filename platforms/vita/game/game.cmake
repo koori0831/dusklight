@@ -115,7 +115,7 @@ foreach (name IN ITEMS batch offset_ptr string cast)
     list(APPEND VITA_DUSK_FILES src/helpers/${name}.cpp)
 endforeach ()
 set(VITA_SYSTEM_FILES)
-foreach (name IN ITEMS action_bindings audio_output button_art main mods no_desktop no_mods pace pad process_list profile sound_guard threads tour watcher)
+foreach (name IN ITEMS action_bindings audio_output button_art main mods no_desktop no_mods pace pad prepare process_list profile sound_guard threads tour watcher)
     list(APPEND VITA_SYSTEM_FILES ${CMAKE_CURRENT_LIST_DIR}/system/${name}.cpp)
 endforeach ()
 if (VITA_TRAINING)
@@ -141,10 +141,11 @@ file(GLOB VITA_AURORA_FILES CONFIGURE_DEPENDS
     ${AURORA}/lib/dolphin/dvd/*.cpp ${AURORA}/lib/card/*.cpp ${AURORA}/lib/dolphin/card.cpp)
 file(GLOB VITA_GX_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/gx/*.cpp)
 list(REMOVE_ITEM VITA_AURORA_FILES ${AURORA}/lib/dolphin/gx/GXCpu2Efb.cpp)
-# system/matrix.c has these functions for the NEON unit.
+# system/matrix.c has these functions for the NEON unit, and system/remainder.c has one of the C library.
 set_source_files_properties(${AURORA}/lib/dolphin/mtx/mtx.c PROPERTIES COMPILE_DEFINITIONS
     "C_MTXCopy=aurora_MTXCopy;C_MTXConcat=aurora_MTXConcat;C_MTXConcatArray=aurora_MTXConcatArray")
 add_library(vita_aurora OBJECT ${VITA_AURORA_FILES} ${CMAKE_CURRENT_LIST_DIR}/system/matrix.c
+    ${CMAKE_CURRENT_LIST_DIR}/system/remainder.c
     ${AURORA}/lib/gx/regs.cpp ${AURORA}/lib/gx/dl.cpp ${AURORA}/lib/gx/attr_fmt.cpp
     ${AURORA}/lib/io.cpp ${AURORA}/lib/time.cpp
     ${CMAKE_CURRENT_LIST_DIR}/system/nod.cpp ${CMAKE_CURRENT_LIST_DIR}/system/log.cpp ${CMAKE_CURRENT_LIST_DIR}/system/sampler.cpp

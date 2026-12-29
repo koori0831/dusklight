@@ -7,6 +7,7 @@
 namespace vita::gx {
 
 struct LeafCall;
+struct ParticleCall;
 struct ShapeList;
 
 struct DrawCall {
@@ -26,6 +27,11 @@ bool draw_shape(const ShapeList& list) noexcept;
 
 /** Grass or flowers, whose vertices have the format GX_VTXFMT1. */
 void draw_leaves(const LeafCall& call) noexcept;
+void draw_particles(const ParticleCall& call) noexcept;
+
+/** From here on `draw_shape` only makes the texture, mesh and shaders of a draw. The end brings back the state of the start. */
+void start_preparing() noexcept;
+void end_preparing_draws() noexcept;
 
 /** Hands the triangles that wait for more of the same state to the GPU. */
 void flush_draws() noexcept;
@@ -33,7 +39,7 @@ void flush_draws() noexcept;
 /** What was drawn since the last call. */
 struct DrawCounts {
     uint32_t draws = 0, states = 0, updates = 0, batches = 0, vertices = 0;  // updates: of only the uniforms
-    uint32_t meshes = 0, meshIndices = 0, newMeshes = 0;
+    uint32_t meshes = 0, meshIndices = 0, newMeshes = 0, prepared = 0;
     uint32_t skipped = 0;  // draws whose shaders are not there yet
 };
 DrawCounts take_draw_counts() noexcept;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JSystem/J3DGraphAnimator/J3DAnimation.h"
 #include "JSystem/J3DGraphAnimator/J3DMaterialAnm.h"
 #include "JSystem/J3DGraphBase/J3DMatBlock.h"
 
@@ -13,6 +14,24 @@ class J3DModel;
 
 namespace dusk::interp::material {
 
+#if TARGET_VITA
+// See frame_interpolation.h
+struct Update {
+    explicit Update(J3DFrameCtrl&) {}
+};
+struct Sample {
+    explicit Sample(J3DAnmBase*) {}
+};
+inline void record_model(J3DModel*) {}
+inline void record_light_view(J3DMaterial*) {}
+inline void reset(const J3DFrameCtrl*) {}
+inline void reset(const J3DAnmBase*) {}
+inline void bind(J3DAnmBase*, const J3DFrameCtrl*) {}
+void set_view_projection(J3DTexMtxInfo* info, f32 scaleS, f32 scaleT, f32 transS, f32 transT);
+inline void sample_texture(const J3DAnmTextureSRTKey* animation, u16 track, J3DTextureSRTInfo* result) {
+    animation->calcTransform(animation->getFrame(), track, result);
+}
+#else
 class ModelBindings;
 
 struct Frames {
@@ -100,5 +119,6 @@ void bind(J3DAnmBase* resource, const J3DFrameCtrl* controller);
 void swap_frames(J3DAnmBase* resource, Frames& frames);
 void prune();
 void clear();
+#endif
 
 }  // namespace dusk::interp::material

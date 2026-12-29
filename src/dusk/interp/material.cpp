@@ -19,6 +19,21 @@
 #include <unordered_map>
 #include <utility>
 
+#if TARGET_VITA
+namespace dusk::interp::material {
+
+void set_view_projection(J3DTexMtxInfo* info, f32 scaleS, f32 scaleT, f32 transS, f32 transT) {
+    Mtx projection;
+    const auto* view = dComIfGd_getView();
+    C_MTXLightPerspective(projection, view->fovy, view->aspect, scaleS, scaleT, transS, transT);
+#if WIDESCREEN_SUPPORT
+    mDoGph_gInf_c::setWideZoomLightProjection(projection);
+#endif
+    info->setEffectMtx(projection);
+}
+
+}  // namespace dusk::interp::material
+#else
 namespace dusk::interp::material {
 
 namespace {
@@ -595,3 +610,4 @@ void record_light_view(J3DMaterial* material) {
 }
 
 }  // namespace dusk::interp::material
+#endif

@@ -6,6 +6,10 @@
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/JKernel/JKRHeap.h"
 
+#if TARGET_VITA
+#include <vita/matrix.h>
+#endif
+
 DUSK_GAME_DATA Mtx J3DMtxBuffer::sNoUseDrawMtx;
 
 DUSK_GAME_DATA Mtx33 J3DMtxBuffer::sNoUseNrmMtx;
@@ -244,6 +248,22 @@ s32 J3DMtxBuffer::createBumpMtxArray(J3DModelData* i_modelData, u32 mtxNum) {
 static f32 J3DUnit01[] = { 0.0f, 1.0f };
 
 void J3DMtxBuffer::calcWeightEnvelopeMtx() {
+#if TARGET_VITA
+    const BE(u16)* joints = mJointTree->getWEvlpMixMtxIndex();
+    const BE(f32)* shares = mJointTree->getWEvlpMixWeight();
+    const u32 envelopes = mJointTree->getWEvlpMtxNum();
+    for (u32 i = 0; i < envelopes; i++) {
+        const u32 count = mJointTree->getWEvlpMixMtxNum(i);
+        vita_mix_joints(joints, shares, count, mpAnmMtx, &mJointTree->getInvJointMtx(0), mpWeightEvlpMtx[i]);
+        u8 scale = 1;
+        for (u32 j = 0; j < count; j++) {
+            scale &= mpScaleFlagArr[joints[j]];
+        }
+        mpEvlpScaleFlagArr[i] = scale;
+        joints += count;
+        shares += count;
+    }
+#else
     __REGISTER MtxP weightAnmMtx;
     __REGISTER Mtx* worldMtx;
     __REGISTER Mtx invMtx;
@@ -407,6 +427,7 @@ void J3DMtxBuffer::calcWeightEnvelopeMtx() {
         }
         #endif
     }
+#endif
 }
 
 void J3DMtxBuffer::calcDrawMtx(u32 mdlFlag, Vec const& param_1, Mtx const& param_2) {

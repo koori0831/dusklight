@@ -11,15 +11,61 @@
 #include "JSystem/J3DGraphBase/J3DTransform.h"
 #include "global.h"
 
+#if TARGET_VITA
+#include <arm_neon.h>
+#include <cstring>
+#endif
+
 static void J3DGDLoadTexMtxImm(f32 (*)[4], u32, GXTexMtxType);
 static void J3DGDLoadPostTexMtxImm(f32 (*)[4], u32);
 
 void J3DLightObj::load(u32 lightIdx) const {
     GDOverflowCheck(0x48);
+#if TARGET_VITA
+    // Every lit material writes all of its lights in every picture
+    static_assert(sizeof(J3DLightInfo) == 13 * sizeof(f32));
+    const u8* const light = reinterpret_cast<const u8*>(&mInfo);
+    u8* out = GDGetCurrPointer2();
+    const auto begin = [&](u32 address, u32 numbers) {
+        address += lightIdx * 16;
+        out[0] = GX_LOAD_XF_REG;
+        out[1] = 0;
+        out[2] = u8(numbers - 1);
+        out[3] = u8(address >> 8);
+        out[4] = u8(address);
+        out += 5;
+    };
+    const auto write = [&](u32 number) {
+        u32 bits;
+        std::memcpy(&bits, light + number * 4, sizeof bits);
+        bits = __builtin_bswap32(bits);
+        std::memcpy(out, &bits, sizeof bits);
+        out += sizeof bits;
+    };
+    const auto write_two = [&](u32 number) {
+        vst1_u8(out, vrev32_u8(vld1_u8(light + number * 4)));
+        out += 8;
+    };
+    begin(XF_LIGHT_POS_ID, 3);
+    write_two(0);
+    write(2);
+    begin(XF_LIGHT_ATTN_ID, 6);
+    vst1q_u8(out, vrev32q_u8(vld1q_u8(light + 7 * 4)));
+    out += 16;
+    write_two(11);
+    begin(XF_LIGHT_COLOR_ID, 1);
+    std::memcpy(out, light + 6 * 4, 4);
+    out += 4;
+    begin(XF_LIGHT_DIR_ID, 3);
+    write_two(3);
+    write(5);
+    __GDCurrentDL->ptr = out;
+#else
     J3DGDSetLightPos(GXLightID(1 << lightIdx), mInfo.mLightPosition.x, mInfo.mLightPosition.y, mInfo.mLightPosition.z);
     J3DGDSetLightAttn(GXLightID(1 << lightIdx), mInfo.mCosAtten.x, mInfo.mCosAtten.y, mInfo.mCosAtten.z, mInfo.mDistAtten.x, mInfo.mDistAtten.y, mInfo.mDistAtten.z);
     J3DGDSetLightColor(GXLightID(1 << lightIdx), mInfo.mColor);
     J3DGDSetLightDir(GXLightID(1 << lightIdx), mInfo.mLightDirection.x, mInfo.mLightDirection.y, mInfo.mLightDirection.z);
+#endif
 }
 
 void loadTexCoordGens(u32 texGenNum, J3DTexCoord* texCoords) {

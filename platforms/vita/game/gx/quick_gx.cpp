@@ -5,10 +5,8 @@
 #include <cstring>
 #include <vector>
 
-#include "dolphin/gx/__gx.h"
-#include "drawing_thread.hpp"
-#include "gx/fifo.hpp"
 #include "leaves.hpp"
+#include "stream.hpp"
 
 namespace vita {
 namespace {
@@ -29,15 +27,6 @@ void write_header(u8* out, u16 address, u32 numbers) {
 }
 
 uint8x16_t load_swapped(const float* numbers) { return vrev32q_u8(vreinterpretq_u8_f32(vld1q_f32(numbers))); }
-
-/** Room for the data of a command. The buffer has far more of it than the largest one needs. */
-u8* take(u32 bytes) {
-    using namespace fifo::detail;
-    AURORA_ASSERT(!sInDisplayList && bytes <= sBufferCapacity - sBufferSize, "no room for {} bytes of leaves", bytes);
-    u8* const place = sBufferData + sBufferSize;
-    sBufferSize += bytes;
-    return place;
-}
 
 }  // namespace
 
@@ -156,16 +145,8 @@ void RecordedCommands::write() const {
 }
 
 LeafBatch::LeafBatch(const batch::LeafTemplate& shape, const Vec* positions, const GXColor* alphas) {
-    // As GXBegin does
-    if (__gx->dirtyState != 0) {
-        __GXSetDirtyState();
-    }
-    if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) {
-        __GXSendFlushPrim();
-    }
+    gx::begin_drawing(gx::LeavesCommand);
     const auto address = [](const void* data) { return u32(reinterpret_cast<uintptr_t>(data)); };
-    fifo::write_u8(gx::CommandPrefix);
-    fifo::write_u16(gx::LeavesCommand);
     fifo::write_u32(address(&shape));
     fifo::write_u32(address(positions));
     fifo::write_u32(address(alphas));
@@ -179,7 +160,7 @@ LeafBatch::~LeafBatch() {
 }
 
 void LeafBatch::add(const Mtx matrix, GXColor color) {
-    u8* const out = take(sizeof(gx::Leaf));
+    u8* const out = gx::take_stream(sizeof(gx::Leaf));
     for (u32 row = 0; row < 3; row++) {
         vst1q_u8(out + row * 16, vreinterpretq_u8_f32(vld1q_f32(matrix[row])));
     }

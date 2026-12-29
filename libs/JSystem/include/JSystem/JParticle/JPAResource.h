@@ -3,6 +3,9 @@
 
 #include <types.h>
 #include "helpers/endian.h"
+#if TARGET_VITA
+#include <vita/particles.hpp>
+#endif
 
 class JKRHeap;
 struct JPAEmitterWorkData;
@@ -88,7 +91,24 @@ public:
     /* 0x46 */ u8 mpCalcParticleChildFuncListNum;
     /* 0x47 */ u8 mpDrawParticleChildFuncListNum;
 
-#if TARGET_PC
+#if TARGET_VITA
+    /** What the particles of an emitter, or their children, need to be drawn together. */
+    struct BatchInfo {
+        vita::ParticleBatch::Corner corners[8];
+        DrawParticleFunc draw;       // null: each one has to be drawn on its own
+        u8 cornerCount;              // 4, or 8 for a cross
+        bool hasColor;               // of its own, with the parts that the next three tell
+        bool ownPrm, ownEnv, ownAlpha;
+        bool ownTexture;             // JPALoadTexAnm
+        bool movingTexture;          // JPALoadCalcTexCrdMtxAnm
+        bool child;
+    };
+    BatchInfo mBatchInfo, mChildBatchInfo;
+
+    void initBatchInfo();
+    /** Sets the vertices of particles that are drawn on their own again. */
+    static void leaveBatches();
+#elif TARGET_PC
     struct BatchInfo {
         f32 vtxPos[8][3];
         f32 vtxUv[8][2];

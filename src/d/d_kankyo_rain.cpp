@@ -19,6 +19,12 @@
 #include "dusk/interp/samples.h"
 #include "dusk/interp/user_interface.h"
 #include "dusk/version.hpp"
+#if TARGET_VITA
+#include <algorithm>
+#include <optional>
+#include <vita/rectangles.hpp>
+#include <vita/sin_cos.hpp>
+#endif
 
 namespace {
 dusk::interp::Samples<cXyz> s_rain;
@@ -2209,6 +2215,183 @@ static void dKr_cullVtx_Set(IF_DUSK(bool const vtxColor = false)) {
 #endif
 }
 
+#if TARGET_VITA
+/*
+ * What follows drew each rectangle on its own, with its color in a register. Here they go out as one draw, with the
+ * color in the vertices.
+ */
+namespace {
+
+/**
+ * The stage of a texture between register 1, or black, and the color of the vertices. The clouds keep the side to leave
+ * out from what was drawn before: those right above the camera are turned away from it, and do not show.
+ */
+void set_rectangle_stage(bool blackRegister, bool bothSides = true) {
+    GXSetNumChans(1);
+    GXSetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_CLAMP, GX_AF_NONE);
+    GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+    GXSetTevColorIn(GX_TEVSTAGE0, blackRegister ? GX_CC_ZERO : GX_CC_C1, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+    GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
+    if (bothSides) {
+        dKr_cullVtx_Set(true);
+    } else {
+        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
+        GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
+    }
+}
+
+/** The same with a second color of the vertices in place of register 1. */
+void set_two_color_stages() {
+    set_rectangle_stage(true);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR1, GX_CLR_RGBA, GX_RGBA8, 0);
+    GXSetVtxDesc(GX_VA_CLR1, GX_DIRECT);
+    GXSetNumChans(2);
+    GXSetChanCtrl(GX_COLOR1A1, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_CLAMP, GX_AF_NONE);
+    GXSetNumTevStages(2);
+    GXSetTevDirect(GX_TEVSTAGE1);
+    GXSetTevSwapMode(GX_TEVSTAGE1, GX_TEV_SWAP0, GX_TEV_SWAP0);
+    GXSetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR1A1);
+    GXSetTevColorIn(GX_TEVSTAGE1, GX_CC_RASC, GX_CC_ZERO, GX_CC_TEXC, GX_CC_CPREV);
+    GXSetTevColorOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    GXSetTevAlphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+    GXSetTevAlphaOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+}
+
+/** The view of the camera, to leave out what it does not show. */
+class CameraView {
+public:
+    CameraView() : mMatrix(*dComIfGd_getProjViewMtx()), mIsWide(dComIfGd_getView()->fovy > 40.0f) {}
+
+    /**
+     * As on the GameCube: only if a corner is in the picture, or a little beside it. So a large cloud right above does
+     * not hide the sky. With a small angle all that have a part in the picture.
+     */
+    bool shows(float32x4_t x, float32x4_t y, float32x4_t z) const {
+        const auto row = [&](int i) {
+            const float32x4_t sum = vmlaq_n_f32(vmlaq_n_f32(vdupq_n_f32(mMatrix[i][3]), x, mMatrix[i][0]), y, mMatrix[i][1]);
+            return vmlaq_n_f32(sum, z, mMatrix[i][2]);
+        };
+        const float32x4_t across = row(0), up = row(1), depth = row(3);
+        if (mIsWide) {
+            // 100 of 608 pixels to the left and to the right, and of 448 pixels 100 above and 110 below
+            const uint32x4_t inWidth = vcltq_f32(vabsq_f32(across), vmulq_n_f32(depth, 1.0f + 200.0f / 608.0f));
+            const uint32x4_t inHeight = vandq_u32(vcltq_f32(up, vmulq_n_f32(depth, 1.0f + 200.0f / 448.0f)),
+                                                  vcgtq_f32(up, vmulq_n_f32(depth, -1.0f - 220.0f / 448.0f)));
+            return !all(vmvnq_u32(vandq_u32(inWidth, inHeight)));
+        }
+        const float32x4_t back = vnegq_f32(depth);
+        return !all(vcgtq_f32(across, depth)) && !all(vcltq_f32(across, back)) && !all(vcgtq_f32(up, depth)) &&
+               !all(vcltq_f32(up, back)) && !all(vcleq_f32(depth, vdupq_n_f32(0.0f)));
+    }
+
+private:
+    static bool all(uint32x4_t four) {
+        const uint32x2_t pair = vand_u32(vget_low_u32(four), vget_high_u32(four));
+        return (vget_lane_u32(pair, 0) & vget_lane_u32(pair, 1)) != 0;
+    }
+
+    const Mtx44& mMatrix;
+    bool mIsWide;
+};
+
+constexpr int CloudCount = 100;
+
+/** Where a cloud is in the sky, which its three layers have in common. */
+struct CloudPlace {
+    f32 azimuth, elevation;
+};
+
+/** One of the three textures of the clouds. `turn` counts on with every cloud and lets them breathe. */
+void draw_cloud_layer(int pass, int layer, const CloudPlace* places, const CameraView& view, f32 thickness, bool mirrored, f32& turn) {
+    const dKankyo_vrkumo_Packet& packet = *g_env_light.mpVrkumoPacket;
+    const cXyz eye = ((camera_class*)dComIfGp_getCamera(0))->view.lookat.eye;
+    const GXColorS10 bottom = g_env_light.vrbox_kumo_bottom_col, top = g_env_light.vrbox_kumo_top_col;
+    // The count grows so little from cloud to cloud that a straight line is enough for the wave
+    const f32 start = turn, wave = cM_fsin(layer + 0.0001f * start), slope = 0.0001f * cM_fcos(layer + 0.0001f * start);
+    const float32x4_t distance = vdupq_n_f32(100000.0f);
+
+    vita::RectangleBatch batch(CloudCount * (mirrored ? 2 : 1));
+    for (int i = 0; i < CloudCount; i++) {
+        const VRKUMO_EFF& cloud = packet.mVrkumoEff[i];
+        if (cloud.mAlpha <= 0.0000000001f || (pass == 0 && cloud.mAlpha < 0.45f)) {
+            continue;
+        }
+        const f32 kind = ((layer + i) & 15) / 16.0f;
+        const f32 falloff = cloud.mDistFalloff;
+        f32 width = (1.0f - kind * kind * kind) * thickness * falloff;
+        width += 0.05f * width * (wave + slope * (turn - start)) * falloff;
+        const f32 height = width + width * cloud.mHeight;
+        turn += 1.5f * kind;
+
+        GXColor color;
+        if (pass == 0) {
+            color = {u8(bottom.r), u8(bottom.g), u8(bottom.b), 1};
+        } else {
+            const f32 far = 1.0f - falloff;
+            color.r = top.r + far * (bottom.r - top.r);
+            color.g = top.g + far * (bottom.g - top.g);
+            color.b = top.b + far * (bottom.b - top.b);
+            color.a = 255.0f * cloud.mAlpha;
+            if (layer != 0) {
+                const f32 shade = layer == 1 ? 0.8f : 0.92f;
+                color.r *= shade;
+                color.g *= shade;
+                color.b *= shade;
+            }
+        }
+        if (color.a == 0) {
+            continue;
+        }
+
+        const f32 little = width * (0.2f + 0.2f * (i / 100.0f)), much = width * (0.55f + 0.3f * (i / 100.0f));
+        f32 aside = 0.0f, higher = 0.0f;
+        if (layer != 0) {
+            const bool first = layer == 1;
+            switch (i & 3) {
+            case 0:
+                higher = first ? little : much;
+                aside = first ? much : little;
+                break;
+            case 1:
+                higher = first ? -little : -much;
+                aside = first ? little : much;
+                break;
+            case 2:
+                higher = first ? much : little;
+                aside = first ? -little : -much;
+                break;
+            default:
+                higher = first ? -much : -little;
+                aside = first ? much : little;
+                break;
+            }
+        }
+        const f32 azimuth = places[i].azimuth + aside, elevation = places[i].elevation + higher;
+
+        // The higher in the sky, the wider and the lower
+        f32 steep = std::min(elevation / 1.9f, 1.0f);
+        steep *= steep * steep;
+        const f32 halfTop = 0.6f * width * (1.0f + 16.0f * steep), halfBottom = 0.6f * width * (1.0f + 2.0f * steep);
+        const f32 end = std::min(elevation + 0.9f * height * (1.0f - 4.0f * steep), 1.21f);
+
+        const vita::SinCos around = vita::sin_cos(float32x4_t{azimuth + halfTop, azimuth - halfTop, azimuth - halfBottom, azimuth + halfBottom});
+        const vita::SinCos upward = vita::sin_cos(float32x4_t{end, end, elevation, elevation});
+        const float32x4_t flat = vmulq_f32(upward.cos, distance);
+        const float32x4_t x = vmlaq_f32(vdupq_n_f32(eye.x), flat, around.sin);
+        const float32x4_t y = vmlaq_f32(vdupq_n_f32(eye.y), upward.sin, distance);
+        const float32x4_t z = vmlaq_f32(vdupq_n_f32(eye.z), flat, around.cos);
+        if (view.shows(x, y, z)) {
+            batch.add(x, y, z, color);
+        }
+        if (mirrored && view.shows(x, vnegq_f32(y), z)) {
+            batch.add(x, vnegq_f32(y), z, color);
+        }
+    }
+}
+
+}  // namespace
+#endif
+
 static void dKyr_draw_rev_moon(Mtx drawMtx, u8** tex) {
     ZoneScoped;
     dKankyo_sun_Packet* sun_packet = g_env_light.mpSunPacket;
@@ -3368,8 +3551,10 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
             TGXTexObj texobj;
             dKyr_set_btitex(&texobj, (ResTIMG*)tex[0]);
 #endif
+#if !TARGET_VITA
             GXSetNumChans(0);
             GXSetTevColor(GX_TEVREG0, color_reg0);
+#endif
             GXSetNumTexGens(1);
             GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
             GXSetNumTevStages(1);
@@ -3383,7 +3568,11 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
             GXSetZMode(GX_ENABLE, GX_LEQUAL, GX_DISABLE);
             GXSetClipMode(GX_CLIP_DISABLE);
             GXSetNumIndStages(0);
+#if TARGET_VITA
+            set_rectangle_stage(true);
+#else
             dKr_cullVtx_Set();
+#endif
 
             Mtx rotMtx;
             MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
@@ -3391,10 +3580,19 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
             GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
             GXSetCurrentMtx(GX_PNMTX0);
 
+#if TARGET_VITA
+            vita::RectangleBatch batch(rain_packet->raincnt * 4);
+            const vita::PictureAxes axes(camMtx);
+            const f32 brightness = dKy_darkworld_check() ? 34.0f : strcmp(dComIfGp_getStartStageName(), "D_MN07A") == 0 ? 9.0f : 20.0f;
+#endif
+
             for (int i = 0; i < rain_packet->raincnt; i++) {
                 f32 temp_f30 = -1.0f;
 
                 if (!(rain_packet->mRainEff[i].mAlpha <= 0.0f)) {
+#if TARGET_VITA
+                    color_reg0.a = brightness * rain_packet->mRainEff[i].mAlpha;
+#else
                     if (dKy_darkworld_check()) {
                         color_reg0.a = 34.0f * rain_packet->mRainEff[i].mAlpha;
                     } else if (strcmp(dComIfGp_getStartStageName(), "D_MN07A") == 0) {
@@ -3404,6 +3602,7 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
                     }
 
                     GXSetTevColor(GX_TEVREG0, color_reg0);
+#endif
                     sp3C.x = rain_packet->mRainEff[i].mBasePos.x + rain_packet->mRainEff[i].mPosition.x;
                     sp3C.y = rain_packet->mRainEff[i].mBasePos.y + rain_packet->mRainEff[i].mPosition.y;
                     sp3C.z = rain_packet->mRainEff[i].mBasePos.z + rain_packet->mRainEff[i].mPosition.z;
@@ -3422,6 +3621,15 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
                     tilt.y = speed * (sp30.y + ((rain_packet->mCenterDelta.y * rain_packet->mCenterDeltaMul) + (wind_vecpow.y * (1.0f + cM_rndF(0.25f)))));
                     tilt.z = speed * (sp30.z + (0.08f * (i & 3)) + ((10.0f * (rain_packet->mCenterDelta.z * rain_packet->mCenterDeltaMul)) + (wind_vecpow.z * (1.0f + cM_rndF(0.25f)))));
 
+#if TARGET_VITA
+                    // Four drops with a distance between them
+                    static const Vec places[] = {{150.0f, 0.0f, 0.0f}, {0.0f, 150.0f, 150.0f}, {150.0f, 320.0f, 150.0f}, {45.0f, 480.0f, 45.0f}};
+                    const Vec across = {axes.right.x * -2.0f * temp_f31, axes.right.y * -2.0f * temp_f31, axes.right.z * -2.0f * temp_f31};
+                    for (const Vec& place : places) {
+                        batch.add({sp3C.x + place.x - 0.5f * across.x - tilt.x, sp3C.y + place.y - 0.5f * across.y - tilt.y,
+                                   sp3C.z + place.z - 0.5f * across.z - tilt.z}, across, tilt, color_reg0);
+                    }
+#else
                     sp54.x = -temp_f31 * temp_f30;
                     sp54.y = 0.0f;
                     sp54.z = 0.0f;
@@ -3473,9 +3681,13 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
                         GXTexCoord2s16(0, 0xFF);
                         GXEnd();
                     }
+#endif
                 }
             }
 
+#if TARGET_VITA
+            batch.draw();
+#endif
             GXSetClipMode(GX_CLIP_ENABLE);
             J3DShape::resetVcdVatCache();
         }
@@ -3555,7 +3767,11 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
     GXSetZMode(GX_TRUE, GX_GEQUAL, GX_FALSE);
     GXSetClipMode(GX_CLIP_DISABLE);
     GXSetNumIndStages(0);
+#if TARGET_VITA
+    set_rectangle_stage(false);
+#else
     dKr_cullVtx_Set();
+#endif
     GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
     GXSetCurrentMtx(GX_PNMTX0);
 
@@ -3570,7 +3786,12 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
         scale = 0.2f;
     }
 
+#if TARGET_VITA
+    vita::RectangleBatch batch(color.a != 0 ? g_env_light.raincnt >> 1 : 0, 511.0f / 256.0f);
+    for (int i = 0; color.a != 0 && i < g_env_light.raincnt >> 1; i++) {
+#else
     for (int i = 0; i < g_env_light.raincnt >> 1; i++) {
+#endif
         cXyz pos[4];
         f32 size = scale * (15.0f + cM_rndF(10.0f));
         cXyz sp20;
@@ -3583,6 +3804,9 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
         sp20.y = eyevect.y + local_y;
         sp20.z = eyevect.z + local_z;
 
+#if TARGET_VITA
+        batch.add({sp20.x - size, sp20.y, sp20.z - size}, {2.0f * size, 0.0f, 0.0f}, {0.0f, 0.0f, 2.0f * size}, color);
+#else
         pos[0].x = sp20.x - size;
         pos[0].y = sp20.y;
         pos[0].z = sp20.z - size;
@@ -3612,8 +3836,12 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
         GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
         GXTexCoord2s16(0, 0x1FF);
         GXEnd();
+#endif
     }
 
+#if TARGET_VITA
+    batch.draw();
+#endif
     GXSetClipMode(GX_CLIP_ENABLE);
     J3DShape::resetVcdVatCache();
 }
@@ -3769,7 +3997,11 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                 GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
                 GXSetCurrentMtx(GX_PNMTX0);
 
-#if TARGET_PC
+#if TARGET_VITA
+                const bool dark = dKy_darkworld_check() == 1 || isPalaceOfTwilight == 1;
+                vita::RectangleBatch batch(housi_packet->mHousiCount, (dark ? 0xFA : 0x1FF) / 256.0f);
+                const vita::PictureAxes axes(camMtx);
+#elif TARGET_PC
                 // Dusklight optimization: we submit a single large draw call, rather than hundreds.
                 u32 vertCount = 4 * housi_packet->mHousiCount;
                 GXBegin(GX_QUADS, GX_VTXFMT0, vertCount);
@@ -3831,6 +4063,13 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                         GXSetTevColor(GX_TEVREG0, color_reg0);
 #endif
 
+#if TARGET_VITA
+                        const bool leaves = !dark && g_env_light.field_0xea9 == 2;
+                        if (color_reg0.a == 0 && !leaves) {
+                            continue;  // Leaves turn while nobody sees them too
+                        }
+#endif
+
                         f32 var_f27 = housi_packet->mHousiEff[j].field_0x48 * 9.0f;
                         if (g_env_light.field_0xea9 == 1) {
                             var_f27 = housi_packet->mHousiEff[j].field_0x48 * 18.0f;
@@ -3840,6 +4079,24 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                         f32 temp_f28 = (var_f27 * 0.2f) * cM_fsin(DUSK_IF_ELSE(scale.x, housi_packet->mHousiEff[j].mScale.x) * 5.0f);
                         f32 temp_f30 = (var_f27 * 0.2f) * cM_fcos(DUSK_IF_ELSE(scale.y, housi_packet->mHousiEff[j].mScale.y) * 6.0f);
 
+#if TARGET_VITA
+                        if (dark) {
+                            const f32 wave = cM_ssin((f32)j * 123.0f + housi_counter * 600.0f);
+                            const f32 size = 8.0f * (1.0f + (wave * 0.3f));
+                            mDoMtx_stack_c::transS(spD0.x, spD0.y, spD0.z);
+                            mDoMtx_stack_c::YrotM(wave * 65536.0f);
+                            const vita::PictureAxes sides(mDoMtx_stack_c::get());
+                            batch.add({spD0.x - size * (sides.right.x + 0.5f * sides.up.x), spD0.y - size * (sides.right.y + 0.5f * sides.up.y),
+                                       spD0.z - size * (sides.right.z + 0.5f * sides.up.z)},
+                                      {2.0f * size * sides.up.x, 2.0f * size * sides.up.y, 2.0f * size * sides.up.z},
+                                      {2.0f * size * sides.right.x, 2.0f * size * sides.right.y, 2.0f * size * sides.right.z}, color_reg0);
+                            continue;
+                        }
+                        if (!leaves) {
+                            batch.add(spD0, axes, temp_f30 - var_f27, var_f27 - temp_f28, color_reg0);
+                            continue;
+                        }
+#endif
                         if (dKy_darkworld_check() == 1 || isPalaceOfTwilight == 1) {
                             cXyz sp7C[] = {
                                 cXyz(-1.0f, -0.5f, 0.0f),
@@ -3987,6 +4244,10 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                             pos[3].z = spD0.z + spB8.z;
                         }
 
+#if TARGET_VITA
+                        batch.add(pos, color_reg0);
+                        continue;
+#endif
                         IF_NOT_DUSK(GXBegin(GX_QUADS, GX_VTXFMT0, 4));
 
                         s16 var_r17 = 0x1FF;
@@ -4012,7 +4273,9 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                     }
                 }
 
-#if TARGET_PC
+#if TARGET_VITA
+                batch.draw();
+#elif TARGET_PC
                 GXEnd();
 #endif
             }
@@ -4156,6 +4419,13 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                         sp50 = 1.0f;
                     }
 
+#if TARGET_VITA
+                    const bool mirrored = (g_env_light.field_0xe90 != 0 && dComIfGp_roomControl_getStayNo() == 0) || dComIfGp_roomControl_getStayNo() == 3 || dComIfGp_roomControl_getStayNo() == 6 || dComIfGp_roomControl_getStayNo() == 9 || dComIfGp_roomControl_getStayNo() == 13;
+                    const bool snowpeakRuins = strcmp(dComIfGp_getStartStageName(), "D_MN11") == 0;
+                    const vita::PictureAxes axes(camMtx);
+                    vita::RectangleBatch batch(sp54 * 2 * (spC + (mirrored ? 1 : 0)));
+#endif
+
                     for (int i = 0; i < sp54; i++) {
                         for (int j = 0; j < 2; j++) {
                             f32 sp44 = -1.0f;
@@ -4186,7 +4456,11 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                                     color_reg0.a = S_fubuki_ratio * (220.0f * ((0.8f * (snow_packet->mSnowEff[i].field_0x30)) + temp_f29));
                                 }
 
+#if TARGET_VITA
+                                if (snowpeakRuins) {
+#else
                                 if (strcmp(dComIfGp_getStartStageName(), "D_MN11") == 0) {
+#endif
                                     if (dComIfGp_roomControl_getStayNo() == 4) {
                                         if ((sp7C.x > 2079.0f && sp7C.x < 3013.0f && sp7C.y < 864.0f && sp7C.z > -6000.0f && sp7C.z < -4145.0f) ||
                                             sp7C.x < -2960.0f || sp7C.z > -880.0f || sp7C.z < -6000.0f ||
@@ -4212,6 +4486,26 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                                     var_f30 = sp68 * (sp3C * (sp6C + (int)(14.0f * ((i & 15) / 15.0f))));
                                 }
 
+#if TARGET_VITA
+                                // The side on the right hangs down by sp38
+                                const Vec across = {-2.0f * var_f30 * axes.right.x + sp38 * axes.up.x, -2.0f * var_f30 * axes.right.y + sp38 * axes.up.y,
+                                                    -2.0f * var_f30 * axes.right.z + sp38 * axes.up.z};
+                                const Vec down = {-2.0f * var_f30 * axes.up.x, -2.0f * var_f30 * axes.up.y, -2.0f * var_f30 * axes.up.z};
+                                const Vec corner = {sp7C.x - 0.5f * (across.x + down.x) - 0.5f * sp38 * axes.up.x,
+                                                    sp7C.y - 0.5f * (across.y + down.y) - 0.5f * sp38 * axes.up.y,
+                                                    sp7C.z - 0.5f * (across.z + down.z) - 0.5f * sp38 * axes.up.z};
+                                for (int k = 0; k < spC && color_reg0.a != 0; k++) {
+                                    batch.add({corner.x + temp_f31 * add_table[k].x, corner.y + temp_f31 * add_table[k].y,
+                                               corner.z + temp_f31 * add_table[k].z}, across, down, color_reg0);
+                                }
+
+                                if (mirrored && (dComIfGp_roomControl_getStayNo() != 0 || sp7C.z < 3000.0f)) {
+                                    color_reg0.a = 255.0f * ((0.4f * snow_packet->mSnowEff[i].field_0x30) + temp_f29);
+                                    const int room = dComIfGp_roomControl_getStayNo();
+                                    const f32 mirror = room == 0 || room == 3 ? -24.0f : room == 6 ? 952.0f : room == 9 ? -52.0f : 2.0f;
+                                    batch.add({corner.x, corner.y + 2.0f * (mirror - sp7C.y), corner.z}, across, down, color_reg0);
+                                }
+#else
                                 sp94.x = -var_f30 * sp44;
                                 sp94.y = var_f30 - sp38;
                                 sp94.z = 0.0f;
@@ -4332,9 +4626,13 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                                     GXTexCoord2s16(0, 0xFF);
                                     GXEnd();
                                 }
+#endif
                             }
                         }
                     }
+#if TARGET_VITA
+                    batch.draw();
+#endif
 
                     GXSetClipMode(GX_CLIP_ENABLE);
                     J3DShape::resetVcdVatCache();
@@ -4813,8 +5111,10 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
 #else
             dKyr_set_btitex(&texobj, (ResTIMG*)tex[0]);
 #endif
+#if !TARGET_VITA
             GXSetNumChans(0);
             GXSetTevColor(GX_TEVREG0, color_reg0);
+#endif
             GXSetTevColor(GX_TEVREG1, color_reg1);
             GXSetNumTexGens(1);
             GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
@@ -4835,7 +5135,11 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
             GXSetAlphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
             GXSetZMode(GX_DISABLE, GX_LEQUAL, GX_DISABLE);
             GXSetNumIndStages(0);
+#if TARGET_VITA
+            set_rectangle_stage(false);
+#else
             dKr_cullVtx_Set();
+#endif
 
             MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
             MTXConcat(camMtx, rotMtx, camMtx);
@@ -4918,6 +5222,25 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
         if (g_env_light.mMoyaMode == 7 || g_env_light.mMoyaMode == 8 || g_env_light.mMoyaMode == 10 || g_env_light.mMoyaMode == 11) {
             var_f29 = g_env_light.field_0xebc;
         }
+
+#if TARGET_VITA
+        if (g_env_light.mMoyaMode < 50) {
+            const vita::PictureAxes axes(camMtx);
+            vita::RectangleBatch batch(cloud_packet->mCount);
+            for (int i = 0; i < cloud_packet->mCount; i++) {
+                const auto& layer = cloud_packet->mCloudEff[i];
+                if (!(layer.mAlpha <= 0.01f)) {
+                    color_reg0.a = 255.0f * (layer.mAlpha * var_f29);
+                    batch.add({layer.mBasePos.x + layer.mPosition.x, layer.mBasePos.y + layer.mPosition.y, layer.mBasePos.z + layer.mPosition.z},
+                              axes, -layer.mSize, layer.mSize, color_reg0);
+                }
+            }
+            batch.draw();
+            GXSetClipMode(GX_CLIP_ENABLE);
+            J3DShape::resetVcdVatCache();
+            return;
+        }
+#endif
 
         for (int i = 0; i < cloud_packet->mCount; i++) {
             cXyz pos[4];
@@ -5109,6 +5432,21 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
         }
     }
 
+#if TARGET_VITA
+    const char* const stage = dComIfGp_getStartStageName();
+    const bool inWater = strcmp(stage, "F_SP127") == 0 || strcmp(stage, "D_MN07") == 0 || strcmp(stage, "D_MN08") == 0 ||
+                         strcmp(stage, "D_MN07A") == 0 || (strcmp(stage, "F_SP103") == 0 && dComIfGp_roomControl_getStayNo() == 0);
+    const f32 sunny = dKy_darkworld_check() ? 0.8f : 0.6f;
+    const f32 cloudy = strcmp(stage, "D_MN07A") == 0 ? 0.65f : dKy_darkworld_check() ? 0.8f : 0.84f;
+    static f32 turn = 0.0f;
+    const CameraView view;
+    CloudPlace places[CloudCount];
+    for (j = 0; j < CloudCount; j++) {
+        const cXyz& position = vrkumo_packet->mVrkumoEff[j].mPosition;
+        places[j] = {atan2f(position.x, position.z), atan2f(position.y, JMAFastSqrt((position.x * position.x) + (position.z * position.z)))};
+    }
+#endif
+
     for (; pass < 2; pass++) {
         if (pass == 0) {
             GXSetColorUpdate(GX_DISABLE);
@@ -5131,9 +5469,11 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
             dKyr_set_btitex(&texobj, (ResTIMG*)tex[j]);
 #endif
 
+#if !TARGET_VITA
             GXSetNumChans(0);
             GXSetTevColor(GX_TEVREG0, color);
             GXSetTevColor(GX_TEVREG1, color_reg1);
+#endif
             GXSetNumTexGens(1);
             GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
             GXSetNumTevStages(1);
@@ -5161,6 +5501,9 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
             GXClearVtxDesc();
             GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
             GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+#if TARGET_VITA
+            set_rectangle_stage(true, false);
+#endif
 
             if (pass == 1 && j == 0) {
                 MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
@@ -5169,6 +5512,11 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
 
             GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
             GXSetCurrentMtx(GX_PNMTX0);
+
+#if TARGET_VITA
+            draw_cloud_layer(pass, j, places, view, sunny + g_env_light.mVrkumoStrength * (cloudy - sunny), inWater, turn);
+            continue;
+#endif
 
             for (k = 0; k < 100; k++) {
                 cXyz pos[4];
@@ -6279,8 +6627,10 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
                 dKyr_set_btitex(&texobj, (ResTIMG*)tex[0]);
 #endif
 
+#if !TARGET_VITA
                 GXSetNumChans(0);
                 GXSetTevColor(GX_TEVREG0, color_reg0);
+#endif
                 GXSetTevColor(GX_TEVREG1, color_reg1);
                 GXSetNumTexGens(1);
                 GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
@@ -6301,13 +6651,20 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
 
                 GXSetClipMode(GX_CLIP_ENABLE);
                 GXSetNumIndStages(0);
+#if TARGET_VITA
+                set_rectangle_stage(false);
+#else
                 dKr_cullVtx_Set();
+#endif
 
                 MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
                 MTXConcat(camMtx, rotMtx, camMtx);
                 GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
                 GXSetCurrentMtx(GX_PNMTX0);
 
+#if TARGET_VITA
+                vita::RectangleBatch batch(mud_packet->mEffectNum);
+#endif
                 for (int j = 0; j < mud_packet->mEffectNum; j++) {
                     fopAc_ac_c* sp28 = dComIfGp_getPlayer(0);
                     cXyz sp58;
@@ -6317,12 +6674,18 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
 
                     color_reg0.a = mud_packet->mEffect[j].field_0x38 * var_f31;
 
+#if TARGET_VITA
+                    if (color_reg0.a == 0) {
+                        continue;
+                    }
+#else
 #if TARGET_PC
                     GXLoadTexObj(texobj, GX_TEXMAP0);
 #else
                     GXLoadTexObj(&texobj, GX_TEXMAP0);
 #endif
                     GXSetTevColor(GX_TEVREG0, color_reg0);
+#endif
 
                     f32 sp30 = 1.0f;
 
@@ -6333,6 +6696,10 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
                     f32 temp_f28 = mud_packet->mEffect[j].field_0x3c * cM_fsin(mud_packet->mEffect[j].field_0x28 * (5.0f * mud_packet->mEffect[j].field_0x3c));
                     f32 temp_f27 = mud_packet->mEffect[j].field_0x3c * cM_fcos(mud_packet->mEffect[j].field_0x2c * (5.0f * mud_packet->mEffect[j].field_0x3c));
 
+#if TARGET_VITA
+                    batch.add({sp70.x + temp_f30 - temp_f27, sp70.y, sp70.z + temp_f30 - temp_f28}, {-2.0f * temp_f30, 0.0f, 0.0f},
+                              {0.0f, 0.0f, -2.0f * temp_f30}, color_reg0);
+#else
                     sp64.x = temp_f30 - temp_f27;
                     sp64.y = 0.0f;
                     sp64.z = temp_f30 - temp_f28;
@@ -6371,6 +6738,7 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
                     GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
                     GXTexCoord2s16(0, 0xFF);
                     GXEnd();
+#endif
                 }
             }
 
@@ -6480,6 +6848,11 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
         GXSetCullMode(GX_CULL_NONE);
         GXSetClipMode(GX_CLIP_DISABLE);
         GXSetNumIndStages(0);
+#if TARGET_VITA
+        set_two_color_stages();
+        const vita::PictureAxes axes(camMtx);
+        vita::RectangleBatch batch(g_env_light.field_0x1054);
+#endif
 
         for (int i = 0; i < g_env_light.field_0x1054; i++) {
             EF_EVIL_EFF* effect = &evil_packet->mEffect[i];
@@ -6568,6 +6941,10 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                         }
 
                         color_reg0.a = 0xFF;
+#if TARGET_VITA
+                        batch.add(sp7C, axes, -var_f31, var_f31, color_reg0, color_reg1);
+                        continue;
+#endif
                         GXSetTevColor(GX_TEVREG0, color_reg0);
                         GXSetTevColor(GX_TEVREG1, color_reg1);
 
@@ -6622,6 +6999,9 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
             }
         }
 
+#if TARGET_VITA
+        batch.draw();
+#endif
         IF_DUSK(GXPopDebugGroup());
 
         GXSetClipMode(GX_CLIP_ENABLE);
@@ -6734,6 +7114,11 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
 #endif
 
         dComIfG_Ccsp()->PrepareMass();
+#if TARGET_VITA
+        const vita::PictureAxes axes(camMtx);
+        std::optional<vita::RectangleBatch> batch;
+        GXColor last = {};
+#endif
 
         for (int i = 0; i < g_env_light.field_0x1054; i++) {
             EF_EVIL_EFF* effect = &evil_packet->mEffect[i];
@@ -6852,6 +7237,17 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                             color_reg0.b = (115.0f * sp28) + (15.0f * fabsf(sp2C - sp64));
                         }
 
+#if TARGET_VITA
+                        // Register 1 changes only near the light of a boss
+                        if (!batch || last.r != color_reg1.r || last.g != color_reg1.g || last.b != color_reg1.b) {
+                            batch.reset();
+                            GXSetTevColor(GX_TEVREG1, color_reg1);
+                            last = color_reg1;
+                            batch.emplace(g_env_light.field_0x1054 - i);
+                        }
+                        batch->add(spA4, axes, -temp_f30, temp_f30, color_reg0);
+                        continue;
+#endif
                         IF_NOT_DUSK(GXSetTevColor(GX_TEVREG0, color_reg0));
                         GXSetTevColor(GX_TEVREG1, color_reg1);
 
@@ -6908,6 +7304,9 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
             }
         }
 
+#if TARGET_VITA
+        batch.reset();
+#endif
         IF_DUSK(GXPopDebugGroup());
 
         J3DShape::resetVcdVatCache();

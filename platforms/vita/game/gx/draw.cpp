@@ -23,6 +23,7 @@
 #include "internal.hpp"
 #include "leaves.hpp"
 #include "mesh.hpp"
+#include "particles.hpp"
 #include "registers.hpp"
 #include "shader_cache.hpp"
 #include "shader_list.hpp"
@@ -416,35 +417,55 @@ std::array<SceGxmTexture, MaxUnits> find_textures() {
     return textures;
 }
 
-/** Brings the state of the game to the GPU. False if a draw with it shows nothing. */
-bool set_up(bool wide) {
-    const bool writesDepth = g_gxState.depthCompare && g_gxState.depthUpdate;
+/** What the state of the game stands for. */
+struct Found {
+    std::array<SceGxmTexture, MaxUnits> textures;
+    VertexShader* vertex;
+    FragmentShader* fragment;
+    Blend blend;
+    SceGxmFragmentProgram* program;  // null if it is not there yet
+};
+
+/** Finds or makes what a draw with the current state needs. False if it shows nothing. */
+bool find_all(bool wide, Found& found) {
     if (!wide && g_gxState.cullMode == GX_CULL_ALL) {
         return false;
     }
     update_alpha(s_state);
     s_state.fragment = &find_fragment_setup(s_state.keepsAlpha, needs_alpha_test());
-    if (!s_state.fragment->writesColor && !writesDepth) {
+    if (!s_state.fragment->writesColor && !(g_gxState.depthCompare && g_gxState.depthUpdate)) {
         return false;
     }
     s_state.viewSpace = wide;
     s_state.vertex = &find_vertex_setup(*s_state.fragment, wide);
     update_fragment_values(s_state);
     update_vertex_values(s_state);
-    const std::array<SceGxmTexture, MaxUnits> textures = find_textures();
-    const uint32_t units = s_state.fragment->unitCount;
-
-    VertexShader& vertex = find_vertex_shader(s_state);
-    FragmentShader& fragment = find_fragment_shader(s_state);
+    found.textures = find_textures();
+    found.vertex = &find_vertex_shader(s_state);
+    found.fragment = &find_fragment_shader(s_state);
     // What is missing in the picture is there soon. Not so in a texture that the game draws only once.
     const bool wait = aurora::gfx::is_offscreen();
-    update_vertex_shader(vertex, wait);
-    update_shader(fragment, wait);
+    update_vertex_shader(*found.vertex, wait);
+    update_shader(*found.fragment, wait);
+    found.blend = current_blend(s_state);
+    found.program = found.vertex->patched != nullptr && found.fragment->program ? find_fragment_program(*found.vertex, *found.fragment, found.blend) : nullptr;
+    return true;
+}
+
+/** Brings the state of the game to the GPU. False if a draw with it shows nothing. */
+bool set_up(bool wide) {
+    Found found;
+    if (!find_all(wide, found)) {
+        return false;
+    }
+    const auto& [textures, foundVertex, foundFragment, blend, program] = found;
+    VertexShader& vertex = *foundVertex;
+    FragmentShader& fragment = *foundFragment;
+    const bool writesDepth = g_gxState.depthCompare && g_gxState.depthUpdate;
+    const uint32_t units = s_state.fragment->unitCount;
     if (vertex.state == ProgramState::Pending || fragment.state == ProgramState::Pending) {
         s_counts.skipped++;
     }
-    const Blend blend = current_blend(s_state);
-    SceGxmFragmentProgram* const program = vertex.patched != nullptr && fragment.program ? find_fragment_program(vertex, fragment, blend) : nullptr;
     s_batch.drawable = program != nullptr || DryRun;
     s_batch.vertexShader = &vertex;
     s_batch.fragmentShader = &fragment;
@@ -725,10 +746,56 @@ void draw_wide(const DrawCall& call) {
     s_batch.vertexCount += shapes * 4;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Making things ready
+
+/** The state from before `start_preparing`. */
+struct Before {
+    aurora::gx::GXState state;
+    std::array<uint32_t, 16> colors;
+};
+std::unique_ptr<Before> s_before;
+
+void prepare_shape(Shape& shape, const ShapeList& list) {
+    Found found;
+    if (shape.indexCount == 0 || !find_all(false, found)) {
+        return;
+    }
+    const Working working(Work::Meshes);
+    s_counts.prepared += find_mesh(shape, list, s_state, found.vertex->layout, false).isNew;
+}
+
+/** Position and matrix, and neither light nor textures. */
+bool has_only_places(const VertexLayout& layout) {
+    constexpr uint8_t Position = 0, Matrices = 14;  // the names of the fields, see AttributeNames
+    return std::all_of(layout.fields.begin(), layout.fields.begin() + layout.count,
+                       [](const VertexField& field) { return field.name == Position || field.name == Matrices; });
+}
+
 }  // namespace
 
+void start_preparing() noexcept {
+    flush_draws();
+    s_before = std::make_unique<Before>(g_gxState, g_knownColors);
+}
+
+void end_preparing_draws() noexcept {
+    g_gxState = std::move(s_before->state);
+    g_knownColors = s_before->colors;
+    s_before = nullptr;
+    // As if everything had changed
+    g_gxState.dirty = 0xFF;
+    g_valueChanges = VertexValues | FragmentValues;
+    g_vertexChanges++;
+    forget_recent_textures();
+    s_batch.scene = 0;
+    s_batch.visible = false;
+    s_batch.format = GX_MAX_VTXFMT;
+    s_uniforms = {};
+}
+
 void draw(const DrawCall& call) noexcept {
-    if (call.vertexCount == 0 || call.vertexCount > MaxVertices) {
+    if (call.vertexCount == 0 || call.vertexCount > MaxVertices || s_before != nullptr) {
         return;
     }
     s_counts.draws++;
@@ -753,17 +820,22 @@ bool draw_shape(const ShapeList& list) noexcept {
     if (shape == nullptr) {
         return false;
     }
+    if (s_before != nullptr) {
+        prepare_shape(*shape, list);
+        return true;
+    }
     s_counts.draws++;
     if (shape->indexCount == 0 || !bring_state(false)) {
         return true;
     }
     const Working working(Work::Meshes);
     const VertexLayout& layout = s_batch.vertexShader->layout;
-    bool isNew = false;
-    const Mesh* const mesh = find_mesh(*shape, list, s_state, layout, isNew);
+    // The shadow of a character that has just appeared may come a few pictures late.
+    const bool isShadow = aurora::gfx::is_offscreen() && has_only_places(layout);
+    const auto [mesh, isNew, comesLater] = find_mesh(*shape, list, s_state, layout, isShadow);
     s_counts.newMeshes += isNew;
     if (mesh == nullptr) {
-        return false;
+        return comesLater;
     }
     flush_draws();
     if (s_batch.drawable) {
@@ -818,6 +890,30 @@ void draw_leaves(const LeafCall& call) noexcept {
         }
         s_batch.vertexCount += count * vertices;
         s_counts.vertices += count * vertices;
+    }
+}
+
+void draw_particles(const ParticleCall& call) noexcept {
+    s_counts.draws++;
+    if (call.count == 0 || !bring_state(false)) {
+        return;
+    }
+    const Working working(Work::Vertices);
+    constexpr uint32_t Piece = 16384;  // vertices that need memory without a gap
+    const uint32_t most = Piece / call.cornerCount;
+    for (uint32_t first = 0; first < call.count; first += most) {
+        const uint32_t count = std::min(most, call.count - first), vertices = count * call.cornerCount;
+        uint8_t* const memory = add_vertices(vertices);
+        if (memory == nullptr) {
+            return;
+        }
+        write_particles(call, s_batch.vertexShader->layout, first, count, memory);
+        std::vector<uint16_t>& out = s_batch.indices;
+        const size_t start = out.size();
+        out.resize(start + triangle_indices(GX_QUADS, vertices));
+        write_triangles(GX_QUADS, vertices, out.data() + start, [base = s_batch.vertexCount](uint32_t i) { return uint16_t(base + i); });
+        s_batch.vertexCount += vertices;
+        s_counts.vertices += vertices;
     }
 }
 

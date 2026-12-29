@@ -5,6 +5,8 @@
  */
 #include "gx/fifo.hpp"
 
+#include "dolphin/gx/__gx.h"
+
 #include <dolphin/gd/GDGeometry.h>
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/processmgr.h>
@@ -42,7 +44,7 @@ constexpr uint32_t Capacity = 6 * 1024 * 1024, Limit = 4 * 1024 * 1024;
 constexpr int Priority = 0x10000100 - 8, StackBytes = 512 * 1024;  // before threads that load and unpack files
 constexpr uint32_t SpinMicroseconds = 30;
 /** Commands go to the reader in pieces of this size, so that it is not woken for every small draw. */
-constexpr uint32_t Piece = 2048;
+constexpr uint32_t Piece = 8192;
 
 bool sFrameActive = false;
 std::atomic<DrawDoneCallback> sDrawDone{nullptr};
@@ -228,6 +230,28 @@ void start_part(const char* name) noexcept {
     fifo::write_u8(CommandPrefix);
     fifo::write_u16(PartCommand);
     fifo::write_u32(uint32_t(reinterpret_cast<uintptr_t>(name)));
+}
+
+static void prepare(PrepareStep step) noexcept {
+    // The front end keeps some registers for the next draw.
+    if (__gx->dirtyState != 0) {
+        __GXSetDirtyState();
+    }
+    fifo::write_u8(CommandPrefix);
+    fifo::write_u16(PrepareCommand);
+    fifo::write_u8(uint8_t(step));
+}
+
+void begin_preparing() noexcept {
+    prepare(PrepareStep::Begin);
+}
+
+void end_preparing() noexcept {
+    prepare(PrepareStep::End);
+}
+
+void prepare_without_last_stage() noexcept {
+    prepare(PrepareStep::WithoutLastStage);
 }
 
 uint32_t all_waiting_time() noexcept {

@@ -123,6 +123,9 @@ void JPAEmitterManager::draw(JPADrawInfo const* drawInfo, u8 group_id) {
             emtr->pRes->draw(pWd, emtr);
         }
     }
+#if TARGET_VITA
+    JPAResource::leaveBatches();
+#endif
 }
 
 void JPAEmitterManager::forceDeleteAllEmitter() {

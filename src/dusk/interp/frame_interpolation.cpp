@@ -1,3 +1,4 @@
+#if !TARGET_VITA
 #include "dusk/interp/frame_interpolation.h"
 
 #include "dusk/game_clock.h"
@@ -310,3 +311,4 @@ void add_interpolation_callback(InterpolationCallBack pCallBack, void* pUserWork
 }
 
 }  // namespace dusk::interp
+#endif

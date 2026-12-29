@@ -76,9 +76,9 @@ void write_report(uint64_t now) {
     const DrawCounts& counts = s_report.counts;
     const TextureCounts textures = take_texture_counts();
     Log.info("per frame {:.0f} draws, {:.0f} states and {:.0f} updates, {:.0f} batches, {:.0f} vertices, {:.0f} meshes with {:.0f} indices, {:.1f} KiB of "
-             "textures hashed; {} uploads, {} new meshes, {} draws without a shader yet",
+             "textures hashed; {} uploads, {} new meshes and {} made ready before, {} draws without a shader yet",
              each(counts.draws), each(counts.states), each(counts.updates), each(counts.batches), each(counts.vertices), each(counts.meshes),
-             each(counts.meshIndices), each(textures.hashedBytes) / 1024, textures.uploads, counts.newMeshes, counts.skipped);
+             each(counts.meshIndices), each(textures.hashedBytes) / 1024, textures.uploads, counts.newMeshes, counts.prepared, counts.skipped);
     SceKernelFreeMemorySizeInfo left{};
     left.size = sizeof left;
     sceKernelGetFreeMemorySize(&left);
@@ -115,6 +115,7 @@ void add_to_report() {
     s_report.counts.meshes += counts.meshes;
     s_report.counts.meshIndices += counts.meshIndices;
     s_report.counts.newMeshes += counts.newMeshes;
+    s_report.counts.prepared += counts.prepared;
     s_report.counts.skipped += counts.skipped;
     if (s_report.start == 0) {
         s_report = {};  // what came before the first frame does not count

@@ -15,6 +15,10 @@
 #include <tracy/Tracy.hpp>
 #endif
 
+#if TARGET_VITA
+#include <vita/particles.hpp>
+#endif
+
 #if TARGET_PC
 #define JPA_DRAW_CTX_PARAM , ParticleDrawCtx* ctx
 
@@ -507,7 +511,20 @@ static projectionFunc p_prj[3] = {
     loadPrjAnm,
 };
 
-#if TARGET_PC
+#if TARGET_VITA
+static void submit_particle_quad(
+    JPAEmitterWorkData* work, ParticleDrawCtx* ctx, const Mtx posMtx, const u8* dl, u32 dlSize) {
+    if (ctx->batches != nullptr) {
+        ctx->added = &ctx->batches->add();
+        MTXCopy(posMtx, ctx->added->matrix);
+        return;
+    }
+
+    GXLoadPosMtxImm(posMtx, GX_PNMTX0);
+    p_prj[work->mPrjType](work, posMtx);
+    GXCallDisplayList(dl, dlSize);
+}
+#elif TARGET_PC
 static void emit_batch_quad(JPAEmitterWorkData* work, const ParticleDrawCtx* ctx,
                             const Mtx posMtx) {
     const JPAResource::BatchInfo& info = work->mpRes->mBatchInfo;
@@ -990,9 +1007,13 @@ void JPADrawDBillboard(JPAEmitterWorkData* param_0, JPABaseParticle* param_1 JPA
     local_60[2][2] = 1.0f;
     local_60[2][3] = local_88.z;
     local_60[0][2] = local_60[1][2] = local_60[2][0] = local_60[2][1] = 0.0f;
+#if TARGET_VITA
+    submit_particle_quad(param_0, ctx, local_60, jpa_dl, sizeof(jpa_dl));
+#else
     GXLoadPosMtxImm(local_60, 0);
     p_prj[param_0->mPrjType](param_0, local_60);
     GXCallDisplayList(jpa_dl, sizeof(jpa_dl));
+#endif
 }
 
 void JPADrawRotation(JPAEmitterWorkData* param_0, JPABaseParticle* param_1 JPA_DRAW_CTX_PARAM) {

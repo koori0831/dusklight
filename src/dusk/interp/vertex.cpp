@@ -1,3 +1,4 @@
+#if !TARGET_VITA
 #include "vertex.h"
 
 #include "frame_interpolation.h"
@@ -129,3 +130,4 @@ void prune() {
 void clear() { records().clear(); }
 
 }  // namespace dusk::interp::vertex
+#endif

@@ -5,6 +5,7 @@
  */
 #include <arm_neon.h>
 #include <dolphin/mtx.h>
+#include <vita/matrix.h>
 
 void C_MTXCopy(const Mtx src, Mtx dst) {
     const float32x4_t x = vld1q_f32(src[0]), y = vld1q_f32(src[1]), z = vld1q_f32(src[2]);
@@ -37,4 +38,22 @@ void C_MTXConcatArray(const Mtx a, const Mtx* srcBase, Mtx* dstBase, u32 count) 
     for (u32 i = 0; i < count; i++) {
         C_MTXConcat(a, srcBase[i], dstBase[i]);
     }
+}
+
+static inline float32x4_t load_swapped(const u8* numbers) { return vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(numbers))); }
+
+void vita_mix_joints(const void* indices, const void* weights, u32 count, const Mtx* joints, const void* inverses, Mtx out) {
+    float32x4_t first = vdupq_n_f32(0.0f), second = first, third = first;
+    for (u32 i = 0; i < count; i++) {
+        const u32 joint = __builtin_bswap16(((const u16*)indices)[i]), bits = __builtin_bswap32(((const u32*)weights)[i]);
+        const float32x2_t weight = vreinterpret_f32_u32(vdup_n_u32(bits));
+        const u8* const inverse = (const u8*)inverses + joint * sizeof(Mtx);
+        const float32x4_t x = load_swapped(inverse), y = load_swapped(inverse + 16), z = load_swapped(inverse + 32);
+        first = vmlaq_lane_f32(first, concat_row(joints[joint][0], x, y, z), weight, 0);
+        second = vmlaq_lane_f32(second, concat_row(joints[joint][1], x, y, z), weight, 0);
+        third = vmlaq_lane_f32(third, concat_row(joints[joint][2], x, y, z), weight, 0);
+    }
+    vst1q_f32(out[0], first);
+    vst1q_f32(out[1], second);
+    vst1q_f32(out[2], third);
 }

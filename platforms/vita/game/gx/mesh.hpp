@@ -40,8 +40,13 @@ struct Shape {
 /** Null if the list has to be read again every time: with lines or points. */
 Shape* find_shape(const ShapeList& list) noexcept;
 
-/** The mesh for the current state. Null if it cannot be had. */
-const Mesh* find_mesh(Shape& shape, const ShapeList& list, const DrawState& state, const VertexLayout& layout, bool& isNew) noexcept;
+struct FoundMesh {
+    const Mesh* mesh;  // null if it cannot be had
+    bool isNew, comesLater;
+};
+
+/** The mesh for the current state. With `mayWait` only some new ones are made in one picture. */
+FoundMesh find_mesh(Shape& shape, const ShapeList& list, const DrawState& state, const VertexLayout& layout, bool mayWait) noexcept;
 
 /** Drops what was not used for a while. */
 void age_meshes() noexcept;

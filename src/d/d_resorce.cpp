@@ -34,7 +34,34 @@ dRes_info_c::dRes_info_c() {
     mRes = NULL;
 }
 
+#if TARGET_VITA
+#include <vita/prepare.hpp>
+
+/** The models of an archive that has just been loaded are drawn soon. */
+static void prepareModels(const dRes_info_c* i_info) {
+    const JKRArchive* archive = i_info->mArchive;
+    for (int i = 0; i < i_info->mArchive->countDirectory(); i++) {
+        const JKRArchive::SDIDirEntry& node = archive->mNodes[i];
+        const u32 type = node.type;
+        if (type != 'BMDR' && type != 'BMDV' && type != 'BMDE' && type != 'BMWR' && type != 'BMWE' && type != 'BMDP' &&
+            type != 'BMDG' && type != 'BMDA')
+        {
+            continue;
+        }
+        for (u32 file = node.first_file_index; file < node.first_file_index + node.num_entries; file++) {
+            if (i_info->mArchive->isFileEntry(file) && i_info->mRes[file] != NULL) {
+                vita::prepare::add(i_info, static_cast<J3DModelData*>(i_info->mRes[file]),
+                                   type == 'BMWR' || type == 'BMWE');
+            }
+        }
+    }
+}
+#endif
+
 dRes_info_c::~dRes_info_c() {
+#if TARGET_VITA
+    vita::prepare::forget(this);
+#endif
     if (mDMCommand != NULL) {
         mDMCommand->destroy();
         mDMCommand = NULL;
@@ -664,6 +691,10 @@ int dRes_info_c::setRes() {
             OSReport("\e[33mdRes_info_c::setRes <使用=%08x(work:%08x) 連続空き=%08x 残り空き=%08x (%3d) %s.arc\n\e[m", mSize, r28, zeldaHeap->getFreeSize(), zeldaHeap->getTotalFreeSize(), getResNum(), this);
             OSReport("\e[33mSolid=%08x-%08x StartAddr=%08x EndAddr=%08x HeapSize=%08x \n\e[m", mDataHeap, uintptr_t(mDataHeap) + mDataHeap->getHeapSize(), mDataHeap->getStartAddr(), mDataHeap->getEndAddr(), mDataHeap->getHeapSize());
         }
+#endif
+
+#if TARGET_VITA
+        prepareModels(this);
 #endif
 
         u32 heapSize = mDataHeap->getHeapSize();
