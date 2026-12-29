@@ -217,6 +217,11 @@ void readAurora(ByteReader& reader) noexcept {
         }
         break;
     }
+    case CallCommand: {
+        const auto* const commands = reinterpret_cast<const uint8_t*>(uintptr_t(reader.read<uint32_t>()));
+        read_commands(commands, reader.read<uint32_t>());
+        break;
+    }
     case PartCommand:
         measure_part(reinterpret_cast<const char*>(uintptr_t(reader.read<uint32_t>())));
         break;

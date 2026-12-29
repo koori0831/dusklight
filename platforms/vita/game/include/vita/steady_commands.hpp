@@ -26,7 +26,8 @@ public:
 private:
     static constexpr u32 Repeats = 2;
 
-    std::vector<u8> mBytes;
+    /** The commands, and those before them: the drawing thread may still read these. */
+    std::vector<u8> mBytes, mBytesBefore;
     struct FrontEnd;
     FrontEnd* mFrontEnd;  // what the GX functions remember after the commands
     u32 mStart = 0, mPicture = 0, mRepeatsLeft = 0;

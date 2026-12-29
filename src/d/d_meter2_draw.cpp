@@ -720,6 +720,16 @@ void dMeter2Draw_c::exec(u32 i_status) {
 }
 
 void dMeter2Draw_c::draw() {
+#if TARGET_VITA
+    // The fades and moves below change nothing when the display was the same twice, and cost more than all of its commands
+    if (l_commands.repeat()) {
+        return;
+    }
+    const struct End {
+        ~End() { l_commands.end(); }
+    } end;
+#endif
+
 #if TARGET_PC
     if (dusk::game_clock::is_presentation_frame()) {
         advance_fade_rows();
@@ -727,15 +737,6 @@ void dMeter2Draw_c::draw() {
             meter->presentAnims();
         }
     }
-#endif
-
-#if TARGET_VITA
-    if (l_commands.repeat()) {
-        return;
-    }
-    const struct End {
-        ~End() { l_commands.end(); }
-    } end;
 #endif
 
     J2DGrafContext* graf_ctx = dComIfGp_getCurrentGrafPort();

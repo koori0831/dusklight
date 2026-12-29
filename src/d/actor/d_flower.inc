@@ -642,7 +642,14 @@ void dFlower_room_c::deleteData() {
     }
 }
 
+#if TARGET_VITA
+static int l_flowerEnd;  // all places of the list from here on are empty
+#endif
+
 dFlower_packet_c::dFlower_packet_c() {
+#if TARGET_VITA
+    l_flowerEnd = 1000;
+#endif
     dFlower_data_c* data_p = m_data;
     for (int i = 0; i < 1000; i++) {
         data_p->m_state = 0;
@@ -1457,6 +1464,23 @@ static f32 flowerCheckGroundY(cXyz& param_0) {
 void dFlower_packet_c::update() {
     dFlower_anm_c* var_r29 = getAnm();
 
+#if TARGET_VITA
+    // As in the grass
+    bool ready[72] = {};
+    const auto anim_matrix = [&](int number) -> MtxP {
+        dFlower_anm_c& anm = getAnm()[number];
+        if (!ready[number]) {
+            ready[number] = true;
+            mDoMtx_stack_c::YrotS(anm.m_angY);
+            mDoMtx_stack_c::XrotM(anm.m_angX);
+            mDoMtx_stack_c::YrotM(-anm.m_angY);
+            cMtx_copy(mDoMtx_stack_c::get(), anm.m_animMtx);
+        }
+        return anm.m_animMtx;
+    };
+    const int end = l_flowerEnd;
+    l_flowerEnd = 0;
+#else
     for (int i = 0; i < 72; i++) {
         mDoMtx_stack_c::YrotS(var_r29->m_angY);
         mDoMtx_stack_c::XrotM(var_r29->m_angX);
@@ -1464,6 +1488,8 @@ void dFlower_packet_c::update() {
         cMtx_copy(mDoMtx_stack_c::get(), var_r29->m_animMtx);
         var_r29++;
     }
+    const int end = 1000;
+#endif
 
     dFlower_data_c* data_p = getData();
     var_r29 = getAnm();
@@ -1471,8 +1497,11 @@ void dFlower_packet_c::update() {
     cXyz sp28;
     int sp14 = 0;
 
-    for (int i = 0; i < 1000; i++) {
+    for (int i = 0; i < end; i++) {
         if (cLib_checkBit<u8>(data_p->m_state, 2)) {
+#if TARGET_VITA
+            l_flowerEnd = i + 1;
+#endif
             cLib_calcTimer<u8>(&data_p->field_0x03);
 
             if (cLib_checkBit<u8>(data_p->m_state, 0x20) && sp14 < 8) {
@@ -1489,7 +1518,11 @@ void dFlower_packet_c::update() {
             } else {
                 cLib_offBit<u8>(data_p->m_state, 4);
 
+#if TARGET_VITA
+                MtxPtr temp_r28 = anim_matrix(data_p->field_0x01);
+#else
                 MtxPtr temp_r28 = var_r29[data_p->field_0x01].m_animMtx;
+#endif
                 temp_r28[0][3] = data_p->m_pos.x;
                 temp_r28[1][3] = data_p->m_pos.y;
                 temp_r28[2][3] = data_p->m_pos.z;
@@ -1512,11 +1545,19 @@ void dFlower_packet_c::update() {
         data_p++;
     }
 
+#if TARGET_VITA
+    if (l_flowerEnd == 0) {
+        return;
+    }
+#endif
     dComIfGd_getListPacket()->entryImm(this, 0);
 }
 
 void dFlower_packet_c::setData(dFlower_data_c* i_data, int i_dataNo, s8 param_2, cXyz& i_pos,
                                int i_roomNo, s8 i_tableNo, s16 i_addCol) {
+#if TARGET_VITA
+    l_flowerEnd = std::max(l_flowerEnd, i_dataNo + 1);
+#endif
     f32 y_pos;
     if (fopOvlpM_IsPeek()) {
         y_pos = flowerCheckGroundY(i_pos);

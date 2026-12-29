@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "dolphin/gx/__gx.h"
+#include "drawing_thread.hpp"
 #include "gx/fifo.hpp"
 #include "renderer.hpp"
 
@@ -28,7 +29,10 @@ bool SteadyCommands::repeat() {
         if (__gx->dirtyState != 0) {
             __GXSetDirtyState();
         }
-        fifo::write_data(mBytes.data(), u32(mBytes.size()));
+        fifo::write_u8(gx::CommandPrefix);
+        fifo::write_u16(gx::CallCommand);
+        fifo::write_u32(u32(reinterpret_cast<uintptr_t>(mBytes.data())));
+        fifo::write_u32(u32(mBytes.size()));
         *__gx = mFrontEnd->state;
         return true;
     }
@@ -49,12 +53,13 @@ void SteadyCommands::end() {
         mRepeatsLeft = Repeats;
         mFrontEnd->state = *__gx;
     } else {
+        mBytes.swap(mBytesBefore);
         mBytes.assign(written, written + bytes);
     }
 }
 
 void SteadyCommands::forget() {
-    mBytes.clear();
+    mBytes.clear();  // leaves the memory as it is
     mRepeatsLeft = 0;
 }
 

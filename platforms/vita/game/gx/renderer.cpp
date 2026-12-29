@@ -44,6 +44,7 @@ struct Report {
     uint64_t gameWaits = 0, gameIdle = 0, drawingIdle = 0, gpuWaits = 0;
     std::array<uint64_t, SceneKinds> gpu{};
     uint32_t mostGpu = 0;
+    uint64_t commandBytes = 0;
     DrawCounts counts;
 };
 Report s_report;
@@ -76,9 +77,9 @@ void write_report(uint64_t now) {
     const DrawCounts& counts = s_report.counts;
     const TextureCounts textures = take_texture_counts();
     Log.info("per frame {:.0f} draws, {:.0f} states and {:.0f} updates, {:.0f} batches, {:.0f} vertices, {:.0f} meshes with {:.0f} indices, {:.1f} KiB of "
-             "textures hashed; {} uploads, {} new meshes and {} made ready before, {} draws without a shader yet",
+             "textures hashed, {:.0f} KiB of commands; {} uploads, {} new meshes and {} made ready before, {} draws without a shader yet",
              each(counts.draws), each(counts.states), each(counts.updates), each(counts.batches), each(counts.vertices), each(counts.meshes),
-             each(counts.meshIndices), each(textures.hashedBytes) / 1024, textures.uploads, counts.newMeshes, counts.prepared, counts.skipped);
+             each(counts.meshIndices), each(textures.hashedBytes) / 1024, each(s_report.commandBytes) / 1024, textures.uploads, counts.newMeshes, counts.prepared, counts.skipped);
     SceKernelFreeMemorySizeInfo left{};
     left.size = sizeof left;
     sceKernelGetFreeMemorySize(&left);
@@ -100,6 +101,7 @@ void add_to_report() {
     s_report.gameIdle += s_idle.exchange(0, std::memory_order_relaxed);
     s_report.drawingIdle += take_drawing_idle_time();
     s_report.gpuWaits += take_gpu_wait_time();
+    s_report.commandBytes += take_command_bytes();
     uint32_t gpu = 0;
     for (uint32_t i = 0; i < SceneKinds; i++) {
         const uint32_t part = take_gpu_time(SceneKind(i));

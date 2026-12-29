@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <utility>
 
 #include <vita/profile.hpp>
 
@@ -260,6 +261,12 @@ uint32_t all_waiting_time() noexcept {
 
 uint32_t take_drawing_idle_time() noexcept {
     return fifo::sReaderIdle.exchange(0, std::memory_order_relaxed);
+}
+
+uint32_t take_command_bytes() noexcept {
+    static uint32_t s_last = 0;
+    const uint32_t now = fifo::sProcessed.load(std::memory_order_relaxed);
+    return now - std::exchange(s_last, now);
 }
 
 uint32_t take_drawing_wait_time() noexcept {

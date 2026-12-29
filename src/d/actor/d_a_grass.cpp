@@ -10,6 +10,7 @@
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_com_inf_game.h"
 #include "Z2AudioLib/Z2Instances.h"
+#include <algorithm>
 #include <cstring>
 
 #include "d/actor/d_grass.inc" // IWYU pragma: keep

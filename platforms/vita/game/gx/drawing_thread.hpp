@@ -27,6 +27,7 @@ constexpr uint16_t ParticlesCommand = 0x7F0A;
 
 enum class PrepareStep : uint8_t { End, Begin, WithoutLastStage };
 constexpr uint16_t PrepareCommand = 0x7F0B;   // u8: PrepareStep
+constexpr uint16_t CallCommand = 0x7F0C;      // u32: address, u32: size of commands that stay there until they are read
 
 void start_drawing_thread();
 
@@ -53,5 +54,7 @@ uint32_t all_waiting_time() noexcept;
 uint32_t take_drawing_idle_time() noexcept;
 /** Microseconds since the last call that the game waited for the drawing thread. */
 uint32_t take_drawing_wait_time() noexcept;
+/** Bytes of commands that the drawing thread has read since the last call. Only for that thread. */
+uint32_t take_command_bytes() noexcept;
 
 }  // namespace vita::gx

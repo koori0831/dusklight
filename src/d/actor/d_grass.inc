@@ -540,7 +540,14 @@ void dGrass_room_c::deleteData() {
     }
 }
 
+#if TARGET_VITA
+static int l_grassEnd;  // all places of the list from here on are empty
+#endif
+
 dGrass_packet_c::dGrass_packet_c() {
+#if TARGET_VITA
+    l_grassEnd = 1500;
+#endif
     dGrass_data_c* data_p = m_data;
     for (int i = 0; i < 1500; i++) {
         data_p->m_state = 0;
@@ -1386,6 +1393,23 @@ void dGrass_packet_c::update() {
     static s16 mAngleZ[1500];
 
     dGrass_anm_c* anm_p = getAnm();
+#if TARGET_VITA
+    // Most of the 112 have no grass that moves like them, and most places of the list are empty behind the first ones
+    bool ready[112] = {};
+    const auto anim_matrix = [&](int number) -> MtxP {
+        dGrass_anm_c& anm = anm_p[number];
+        if (!ready[number]) {
+            ready[number] = true;
+            mDoMtx_stack_c::YrotS(anm.m_angY);
+            mDoMtx_stack_c::XrotM(anm.m_angX);
+            mDoMtx_stack_c::YrotM(-anm.m_angY);
+            cMtx_copy(mDoMtx_stack_c::get(), anm.m_animMtx);
+        }
+        return anm.m_animMtx;
+    };
+    const int end = l_grassEnd;
+    l_grassEnd = 0;
+#else
     for (int i = 0; i < 112; i++) {
         mDoMtx_stack_c::YrotS(anm_p->m_angY);
         mDoMtx_stack_c::XrotM(anm_p->m_angX);
@@ -1393,6 +1417,8 @@ void dGrass_packet_c::update() {
         cMtx_copy(mDoMtx_stack_c::get(), anm_p->m_animMtx);
         anm_p++;
     }
+    const int end = 1500;
+#endif
 
     dGrass_data_c* data_p = getData();
     anm_p = getAnm();
@@ -1403,8 +1429,11 @@ void dGrass_packet_c::update() {
     f32 far = mDoLib_clipper::getFar();
     mDoLib_clipper::changeFar(far * 1.6363636f);
 
-    for (int i = 0; i < 1500; i++) {
+    for (int i = 0; i < end; i++) {
         if (data_p->m_state != 0) {
+#if TARGET_VITA
+            l_grassEnd = i + 1;
+#endif
             if (data_p->m_state == 1 && var_r26 < 30) {
                 data_p->m_pos.y = checkGroundY(data_p->m_pos);
                 data_p->m_state = 2;
@@ -1418,7 +1447,11 @@ void dGrass_packet_c::update() {
                 cLib_offBit<u8>(data_p->field_0x01, 2);
 
                 if (data_p->field_0x02 >= 0) {
+#if TARGET_VITA
+                    MtxP mtx = anim_matrix(data_p->field_0x02);
+#else
                     MtxP mtx = anm_p[data_p->field_0x02].m_animMtx;
+#endif
                     mtx[0][3] = data_p->m_pos.x;
                     mtx[1][3] = data_p->m_pos.y;
                     mtx[2][3] = data_p->m_pos.z;
@@ -1503,11 +1536,19 @@ void dGrass_packet_c::update() {
     }
 
     mDoLib_clipper::resetFar();
+#if TARGET_VITA
+    if (l_grassEnd == 0) {
+        return;
+    }
+#endif
     dComIfGd_getListPacket()->entryImm(this, 0);
 }
 
 void dGrass_packet_c::setData(dGrass_data_c* i_data, int i_dataNo, cXyz& i_pos, int i_roomNo,
                               u8 i_tableNo, u8 i_itemBitNo, s16 i_addCol, u8 param_7) {
+#if TARGET_VITA
+    l_grassEnd = std::max(l_grassEnd, i_dataNo + 1);
+#endif
     f32 y_pos;
     if (fopOvlpM_IsPeek()) {
         y_pos = checkGroundY(i_pos);
