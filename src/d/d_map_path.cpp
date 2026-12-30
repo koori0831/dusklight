@@ -471,6 +471,40 @@ void dRenderingFDAmap_c::drawBack() const {
     GXEnd();
 }
 
+#if TARGET_VITA
+void dRenderingFDAmap_c::drawLayer(const void* copy) const {
+    const auto [rw, rh] = map_render_size_for(mTexWidth, mTexHeight);
+    TGXTexObj texture;
+    GXInitTexObj(&texture, copy, rw, rh, GX_TF_I8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GXInitTexObjLOD(&texture, GX_NEAR, GX_NEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+    GXLoadTexObj(&texture, GX_TEXMAP0);
+
+    GXSetNumTexGens(1);
+    GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+    GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+    GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+
+    GXClearVtxDesc();
+    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+    GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+    const f32 right = field_0x8 * (dusk::getSettings().game.enableMirrorMode ? -0.5f : 0.5f);
+    const f32 top = field_0xc * 0.5f;
+    GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+    GXPosition3f32(-right, top, 0.0f);
+    GXTexCoord2f32(0.0f, 0.0f);
+    GXPosition3f32(right, top, 0.0f);
+    GXTexCoord2f32(1.0f, 0.0f);
+    GXPosition3f32(right, -top, 0.0f);
+    GXTexCoord2f32(1.0f, 1.0f);
+    GXPosition3f32(-right, -top, 0.0f);
+    GXTexCoord2f32(0.0f, 1.0f);
+    GXEnd();
+    setTevSettingNonTextureDirectColor();
+}
+#endif
+
 void dRenderingFDAmap_c::preRenderingMap() {
 #ifdef TARGET_PC
     const auto [rw, rh] = map_render_size_for(mTexWidth, mTexHeight);

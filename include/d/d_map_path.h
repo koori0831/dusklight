@@ -208,6 +208,10 @@ public:
     void setTevSettingNonTextureDirectColor() const;
     void setTevSettingIntensityTextureToCI() const;
     void drawBack() const;
+#if TARGET_VITA
+    /** Covers the map with a copy of it that postRenderingMap() has made before. */
+    void drawLayer(const void* copy) const;
+#endif
     void renderingDecoration(dDrawPath_c::line_class const*);
 
     virtual ~dRenderingFDAmap_c() {}

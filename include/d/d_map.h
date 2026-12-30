@@ -99,6 +99,10 @@ public:
     bool isOutSideBlackLine();
     int getLineWidthSub(int);
     int getStayType() const;
+#if TARGET_VITA
+    u64 groundState();
+    void drawOverGround();
+#endif
     renderingAmap_c() {}
 
     virtual void draw();

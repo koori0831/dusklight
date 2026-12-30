@@ -17,6 +17,11 @@
 #include <dolphin/gx/GXExtra.h>
 #endif
 #include <cstring>
+#if TARGET_VITA
+#include <bit>
+#include <utility>
+#include "dusk/settings.h"
+#endif
 
 #if DEBUG
 void dMap_HIO_c::genMessage(JORMContext* mctx) {
@@ -354,7 +359,75 @@ struct MapView {
 
     bool operator==(const MapView&) const = default;
 };
+
+/** The ground of the map without doors, marks and Link: a texture of its own, which GX knows by this address. */
+u8 l_groundLayer[32];
+bool l_marks = true;
 }  // namespace
+
+/** Changes with everything that the paths of the map, their lines and their colors come from. */
+u64 renderingAmap_c::groundState() {
+    u64 state = 0xCBF29CE484222325;
+    const auto add = [&state](u32 value) { state = (state ^ value) * 0x100000001B3; };
+    const auto addFloat = [&add](f32 value) { add(std::bit_cast<u32>(value)); };
+    add(u32(reinterpret_cast<uintptr_t>(this)));
+    addFloat(mPosX);
+    addFloat(mPosZ);
+    addFloat(field_0x8);
+    addFloat(field_0xc);
+    add(mTexWidth << 16 | mTexHeight);
+    add(u32(mRoomNoSingle));
+    add(u32(mRenderedFloor));
+    add(isDrawOutSideTrim() << 1 | dusk::getSettings().game.enableMirrorMode);
+    const dMap_prm_res_s& res = *dMap_HIO_prm_res_dst_s::m_res;
+    add(res.field_0x1a8 << 8 | res.field_0x1a9);
+    add(res.field_0x1ae);
+    add(res.field_0x1b0 << 16 | u16(res.field_0x1b2));
+    add(res.field_0x1b4 << 16 | u16(res.field_0x1b6));
+    for (const room_class* room = getFirstRoomPointer(); room != NULL; room = getNextRoomPointer()) {
+        add(u32(reinterpret_cast<uintptr_t>(room)));
+        add(u32(mRoomNo));
+        add(getLineWidthSub(2) << 8 | getColor(0)->r);
+        const floor_class* const floors = room->mpFloor;
+        for (int i = 0; floors != NULL && i < room->mFloorNum; i++) {
+            if (!isRenderingFloor(floors[i].mFloorNo)) {
+                continue;
+            }
+            const group_class* const groups = floors[i].mpGroup;
+            for (int j = 0; groups != NULL && j < floors[i].mGroupNum; j++) {
+                add(isSwitch(&groups[j]));
+            }
+        }
+    }
+    return state;
+}
+
+/** Draws what moves over the ground. That itself takes a few hundred lines and strips, and stays the same in a room. */
+void renderingAmap_c::drawOverGround() {
+    static u64 lastGround;
+    static bool hasLayer;
+    const u64 ground = isDraw() && isDrawPath() ? groundState() : 0;
+    if (ground == 0 || ground != lastGround) {
+        lastGround = ground;
+        hasLayer = false;
+        renderingDAmap_c::draw();
+        return;
+    }
+    if (!hasLayer) {
+        u8* const map = std::exchange(field_0x4, l_groundLayer);
+        l_marks = false;
+        renderingMap();
+        l_marks = true;
+        field_0x4 = map;
+        hasLayer = true;
+    }
+    preRenderingMap();
+    drawLayer(l_groundLayer);
+    preDrawPath();
+    afterDrawPath();
+    postDrawPath();
+    postRenderingMap();
+}
 #endif
 
 void renderingAmap_c::draw() {
@@ -408,9 +481,10 @@ void renderingAmap_c::draw() {
     }
     last = view;
     age = 0;
-#endif
-
+    drawOverGround();
+#else
     GX_DEBUG_GROUP(renderingDAmap_c::draw);
+#endif
 }
 
 int renderingAmap_c::getDispType() const {
@@ -502,6 +576,11 @@ void renderingAmap_c::beforeDrawPath() {
 }
 
 void renderingAmap_c::afterDrawPath() {
+#if TARGET_VITA
+    if (!l_marks) {
+        return;
+    }
+#endif
     renderingPlusDoorAndCursor_c::afterDrawPath();
 }
 
