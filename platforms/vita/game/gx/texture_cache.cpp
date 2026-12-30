@@ -39,6 +39,16 @@ struct Usage {
     bool old() const { return frame_number() - lastFrame > std::min(KeptFrames, 8 + 4 * frames); }
 };
 
+/**
+ * How long texels and palettes stay: while there is room the game may well come back to the same place, menu or font.
+ * To make them anew holds up a picture.
+ */
+bool is_stale(const Usage& usage) {
+    constexpr uint32_t Room = 48 * 1024 * 1024, KeptWhileThereIsRoom = 5400, FewFrames = 10;
+    const uint32_t most = used_texture_memory() < Room ? KeptWhileThereIsRoom : KeptFrames;
+    return frame_number() - usage.lastFrame > (usage.frames < FewFrames ? 8 + 4 * usage.frames : most);
+}
+
 /** Texels in the memory of the GPU. */
 struct Texels : Usage {
     uint8_t* memory = nullptr;
@@ -132,7 +142,7 @@ std::shared_ptr<Texels> upload(const TextureSource& source, const PaletteSource&
     }
     s_counts.uploads++;
     // In normal memory first: writing single bytes to the video memory is slow.
-    const auto bytes = std::make_unique<uint8_t[]>(texels->layout.bytes);
+    const auto bytes = std::make_unique_for_overwrite<uint8_t[]>(texels->layout.bytes);
     texels->blackTexels = convert_texture(source, palette, texels->layout, keepTransparency, bytes.get());
     std::memcpy(texels->memory, bytes.get(), texels->layout.bytes);
 
@@ -269,15 +279,17 @@ void apply_sampler(SceGxmTexture& texture, const GXTexObj_& object, uint32_t lev
     sceGxmTextureSetLodBias(&texture, uint32_t(std::clamp(int(NoLodBias) + int(object.lod_bias() * 8), 0, 63)));
 }
 
+SceGxmTexture plain_texture(uint8_t value) {
+    SceGxmTexture result{};
+    if (uint8_t* const memory = allocate_texture_memory(8 * 8 * 4)) {
+        std::memset(memory, value, 8 * 8 * 4);
+        check(sceGxmTextureInitLinear(&result, memory, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 8, 8, 1), "texture");
+    }
+    return result;
+}
+
 TextureUse missing_texture() {
-    static const SceGxmTexture texture = [] {
-        SceGxmTexture result{};
-        if (uint8_t* const memory = allocate_texture_memory(8 * 8 * 4)) {
-            std::memset(memory, 0, 8 * 8 * 4);
-            check(sceGxmTextureInitLinear(&result, memory, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 8, 8, 1), "texture");
-        }
-        return result;
-    }();
+    static const SceGxmTexture texture = plain_texture(0);
     return {texture, false};
 }
 
@@ -359,6 +371,11 @@ static TextureUse find_texture_of(const GXTexObj_& object, bool readsAlpha, bool
     return use;
 }
 
+SceGxmTexture white_texture() noexcept {
+    static const SceGxmTexture texture = plain_texture(255);
+    return texture;
+}
+
 void age_textures() noexcept {
     if (frame_number() % AgingPeriod == 0) {
         const auto old = [](const auto& entry) { return entry.old(); };
@@ -366,7 +383,7 @@ void age_textures() noexcept {
         drop(s_places, old);
         drop(s_paletteObjects, old);
         // Those that an entry above still names have to stay.
-        const auto unused = [](const auto& pointer) { return pointer == nullptr || (pointer.use_count() == 1 && pointer->old()); };
+        const auto unused = [](const auto& pointer) { return pointer == nullptr || (pointer.use_count() == 1 && is_stale(*pointer)); };
         drop(s_texels, unused);
         drop(s_palettes, unused);
     }

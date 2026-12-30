@@ -1,5 +1,7 @@
 #include "texture_convert.hpp"
 
+#include <arm_neon.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -192,112 +194,254 @@ bool convert_cmpr_block(const uint8_t* in, bool keepTransparency, uint8_t* out) 
     return black;
 }
 
+/**
+ * The four blocks of 8x8 texels at once, which also lie next to each other in Morton order. False if one of them has
+ * transparent texels: those take the way above.
+ */
+bool convert_opaque_cmpr(const uint8_t* in, uint8_t* out) {
+    const uint8x16x2_t blocks{vld1q_u8(in), vld1q_u8(in + 16)};
+    const uint8x16_t isRow = vreinterpretq_u8_u64(vdupq_n_u64(0xFFFFFFFF00000000));
+    uint8x16x2_t converted;
+    uint8x16_t transparent = vdupq_n_u8(0);
+    for (int i = 0; i < 2; i++) {
+        const uint16x8_t colors = vreinterpretq_u16_u8(vrev16q_u8(blocks.val[i]));
+        uint8x16_t rows = vsliq_n_u8(vshrq_n_u8(blocks.val[i], 4), blocks.val[i], 4);
+        rows = vorrq_u8(vshlq_n_u8(vandq_u8(rows, vdupq_n_u8(0x33)), 2), vandq_u8(vshrq_n_u8(rows, 2), vdupq_n_u8(0x33)));
+        // c0 <= c1, spread from the first lane of the block to all of it
+        const uint16x8_t threeColors = vcleq_u16(colors, vreinterpretq_u16_u32(vshrq_n_u32(vreinterpretq_u32_u16(colors), 16)));
+        const uint32x4_t inBlock = vreinterpretq_u32_s32(vnegq_s32(vreinterpretq_s32_u32(vandq_u32(vreinterpretq_u32_u16(threeColors), vdupq_n_u32(1)))));
+        const uint8x16_t last = vandq_u8(vandq_u8(rows, vshrq_n_u8(rows, 1)), vdupq_n_u8(0x55));
+        const uint32x4_t ofRows = vreinterpretq_u32_u64(vshlq_n_u64(vreinterpretq_u64_u32(inBlock), 32));
+        transparent = vorrq_u8(transparent, vandq_u8(last, vreinterpretq_u8_u32(ofRows)));
+        converted.val[i] = vbslq_u8(isRow, rows, vreinterpretq_u8_u16(colors));
+    }
+    const uint32x2_t some = vreinterpret_u32_u8(vorr_u8(vget_low_u8(transparent), vget_high_u8(transparent)));
+    if ((vget_lane_u32(some, 0) | vget_lane_u32(some, 1)) != 0) {
+        return false;
+    }
+    // Upper left, lower left, upper right, lower right.
+    vst1_u8(out, vget_low_u8(converted.val[0]));
+    vst1_u8(out + 8, vget_low_u8(converted.val[1]));
+    vst1_u8(out + 16, vget_high_u8(converted.val[0]));
+    vst1_u8(out + 24, vget_high_u8(converted.val[1]));
+    return true;
+}
+
 bool convert_cmpr_level(const uint8_t* in, uint32_t width, uint32_t height, bool keepTransparency, uint8_t* out) {
     const uint32_t w = std::max(1u, width / 4), h = std::max(1u, height / 4);
     const MortonTable morton(w, h);
     bool black = false;
-    for (uint32_t y = 0; y < h; y++) {
-        for (uint32_t x = 0; x < w; x++) {
-            black |= convert_cmpr_block(cmpr_block(in, width, x, y), keepTransparency, out + (morton.x[x] | morton.y[y]) * 8);
+    if (w == 1 || h == 1) {
+        for (uint32_t y = 0; y < h; y++) {
+            for (uint32_t x = 0; x < w; x++) {
+                black |= convert_cmpr_block(cmpr_block(in, width, x, y), keepTransparency, out + (morton.x[x] | morton.y[y]) * 8);
+            }
+        }
+        return black;
+    }
+    for (uint32_t y = 0; y < h; y += 2) {
+        for (uint32_t x = 0; x < w; x += 2, in += 32) {
+            uint8_t* const place = out + (morton.x[x] | morton.y[y]) * 8;
+            if (!convert_opaque_cmpr(in, place)) {
+                black |= convert_cmpr_block(in, keepTransparency, place);
+                black |= convert_cmpr_block(in + 8, keepTransparency, place + 16);
+                black |= convert_cmpr_block(in + 16, keepTransparency, place + 8);
+                black |= convert_cmpr_block(in + 24, keepTransparency, place + 24);
+            }
         }
     }
     return black;
 }
 
-/** Calls texel(x, y, block, index in the block) for every texel inside the level. */
-template <class F>
-void each_texel(const uint8_t* level, uint32_t width, uint32_t height, const BlockShape& b, F texel) {
-    const uint32_t across = blocks(width, b.width);
-    for (uint32_t by = 0; by * b.height < height; by++) {
-        for (uint32_t bx = 0; bx < across; bx++) {
-            const uint8_t* const block = level + (by * across + bx) * b.bytes;
-            const uint32_t top = by * b.height, left = bx * b.width;
-            const uint32_t rows = std::min(b.height, height - top), columns = std::min(b.width, width - left);
-            for (uint32_t y = 0; y < rows; y++) {
-                for (uint32_t x = 0; x < columns; x++) {
-                    texel(left + x, top + y, block, y * b.width + x);
-                }
-            }
+/** 8x8 texels of 4 bits to the same in Morton order: the first texel in the low bits, y before x. */
+void convert_nibbles(const uint8_t* in, uint8_t* out) {
+    // Rows 0, 2, 4, 6 and rows 1, 3, 5, 7. Each byte has two texels, the first one in the high bits.
+    const uint32x4x2_t rows = vld2q_u32(reinterpret_cast<const uint32_t*>(in));
+    const uint8x16_t upper = vreinterpretq_u8_u32(rows.val[0]), lower = vreinterpretq_u8_u32(rows.val[1]);
+    const uint8x16_t first = vsriq_n_u8(lower, upper, 4);   // x even: the upper one below, the lower one above
+    const uint8x16_t second = vsliq_n_u8(upper, lower, 4);  // x odd
+    const uint8x16x2_t squares = vzipq_u8(first, second);   // of 2x2 texels, four in a row
+    const uint16x8_t top = vreinterpretq_u16_u8(squares.val[0]), bottom = vreinterpretq_u16_u8(squares.val[1]);
+    const uint16x4x2_t a = vzip_u16(vget_low_u16(top), vget_high_u16(top));
+    const uint16x4x2_t b = vzip_u16(vget_low_u16(bottom), vget_high_u16(bottom));
+    auto* const halves = reinterpret_cast<uint16_t*>(out);
+    vst1_u16(halves, a.val[0]);
+    vst1_u16(halves + 4, b.val[0]);
+    vst1_u16(halves + 8, a.val[1]);
+    vst1_u16(halves + 12, b.val[1]);
+}
+
+/** Where the texels of a level go. */
+struct Destination {
+    uint8_t* out;
+    uint32_t width, height;
+    uint32_t stride;             // of a linear texture, in texels
+    const MortonTable* morton;   // of a swizzled one
+};
+
+/** Without a call, which would take longer than the copy. */
+template <uint32_t Bytes>
+void copy_row(void* to, const void* from) {
+    static_assert(Bytes == 8 || Bytes % 16 == 0);
+    auto* const out = static_cast<uint8_t*>(to);
+    const auto* const in = static_cast<const uint8_t*>(from);
+    if constexpr (Bytes == 8) {
+        vst1_u8(out, vld1_u8(in));
+    } else {
+        for (uint32_t i = 0; i < Bytes; i += 16) {
+            vst1q_u8(out + i, vld1q_u8(in + i));
         }
     }
 }
 
-template <typename T>
-void put(uint8_t* out, uint32_t index, uint32_t value) {
-    reinterpret_cast<T*>(out)[index] = T(value);
-}
-
-/** One level in anything but UBC1. `place` gives the index of a texel. */
-template <class Place>
-void convert_level(const TextureSource& s, const uint32_t* colors, NativeFormat format, const uint8_t* in, uint32_t width,
-                   uint32_t height, Place place, uint8_t* out) {
-    if (s.format == CMPR) {
-        for (uint32_t by = 0; by * 4 < height; by++) {
-            for (uint32_t bx = 0; bx * 4 < width; bx++) {
-                const uint8_t* const b = cmpr_block(in, width, bx, by);
-                const auto palette = cmpr_colors(half(b), half(b + 2));
-                for (uint32_t y = 0; y < std::min(4u, height - by * 4); y++) {
-                    for (uint32_t x = 0; x < std::min(4u, width - bx * 4); x++) {
-                        put<uint32_t>(out, place(bx * 4 + x, by * 4 + y), palette[b[4 + y] >> (6 - 2 * x) & 3]);
+/**
+ * Converts a level block by block: `decode(block, texels)` writes the texels of one, row by row. In Morton order each
+ * square of 4x4 texels lies in one piece.
+ */
+template <typename T, uint32_t Width, uint32_t Height, class Decode>
+void convert_blocks(const uint8_t* in, uint32_t blockBytes, const Destination& to, Decode decode) {
+    alignas(16) T texels[Height][Width];
+    T* const out = reinterpret_cast<T*>(to.out);
+    const bool inSquares = to.morton != nullptr && to.width >= 4 && to.height >= 4;
+    for (uint32_t top = 0; top < to.height; top += Height) {
+        for (uint32_t left = 0; left < to.width; left += Width, in += blockBytes) {
+            decode(in, &texels[0][0]);
+            const uint32_t rows = std::min(Height, to.height - top), columns = std::min(Width, to.width - left);
+            if (inSquares) {
+                for (uint32_t y = 0; y < rows; y += 4) {
+                    for (uint32_t x = 0; x < columns; x += 4) {
+                        T* const square = out + (to.morton->x[left + x] | to.morton->y[top + y]);
+                        const T *const a = &texels[y][x], *const b = a + Width, *const c = b + Width, *const d = c + Width;
+                        square[0] = a[0], square[1] = b[0], square[2] = a[1], square[3] = b[1];
+                        square[4] = c[0], square[5] = d[0], square[6] = c[1], square[7] = d[1];
+                        square[8] = a[2], square[9] = b[2], square[10] = a[3], square[11] = b[3];
+                        square[12] = c[2], square[13] = d[2], square[14] = c[3], square[15] = d[3];
+                    }
+                }
+            } else if (to.morton != nullptr) {
+                for (uint32_t y = 0; y < rows; y++) {
+                    for (uint32_t x = 0; x < columns; x++) {
+                        out[to.morton->x[left + x] | to.morton->y[top + y]] = texels[y][x];
+                    }
+                }
+            } else {
+                T* row = out + top * to.stride + left;
+                for (uint32_t y = 0; y < rows; y++, row += to.stride) {
+                    if (columns == Width) {
+                        copy_row<Width * sizeof(T)>(row, texels[y]);
+                    } else {
+                        std::copy_n(texels[y], columns, row);
                     }
                 }
             }
         }
-        return;
     }
-    const auto run = [&](auto texel) { each_texel(in, width, height, block_shape(s.format), texel); };
-    switch (s.format) {
+}
+
+/** The 64 texels of a block of 4 bits each. */
+void widen_nibbles(const uint8_t* in, uint8_t* out, bool gray) {
+    const uint8x16_t low = vdupq_n_u8(15);
+    for (uint32_t i = 0; i < 2; i++) {
+        const uint8x16_t pairs = vld1q_u8(in + 16 * i);
+        uint8x16x2_t texels = vzipq_u8(vshrq_n_u8(pairs, 4), vandq_u8(pairs, low));
+        if (gray) {
+            texels.val[0] = vsliq_n_u8(texels.val[0], texels.val[0], 4);
+            texels.val[1] = vsliq_n_u8(texels.val[1], texels.val[1], 4);
+        }
+        vst1q_u8(out + 32 * i, texels.val[0]);
+        vst1q_u8(out + 32 * i + 16, texels.val[1]);
+    }
+}
+
+void decode_cmpr(const uint8_t* in, uint32_t* out) {
+    for (uint32_t i = 0; i < 4; i++, in += 8) {
+        const auto palette = cmpr_colors(half(in), half(in + 2));
+        uint32_t* row = out + i / 2 * 32 + i % 2 * 4;
+        for (uint32_t y = 0; y < 4; y++, row += 8) {
+            const uint32_t v = in[4 + y];
+            row[0] = palette[v >> 6];
+            row[1] = palette[v >> 4 & 3];
+            row[2] = palette[v >> 2 & 3];
+            row[3] = palette[v & 3];
+        }
+    }
+}
+
+/** One level in anything but UBC1. */
+void convert_level(uint32_t from, const uint32_t* colors, NativeFormat format, const uint8_t* in, const Destination& to) {
+    switch (from) {
+    case CMPR:
+        convert_blocks<uint32_t, 8, 8>(in, 32, to, decode_cmpr);
+        break;
     case I4:
     case C4:
-        if (format == NativeFormat::P4) {
-            run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) {
-                const uint32_t at = place(x, y), v = b[i / 2] >> (i % 2 == 0 ? 4 : 0) & 15;
-                out[at / 2] = uint8_t(at % 2 == 0 ? (out[at / 2] & 0xF0) | v : (out[at / 2] & 0x0F) | v << 4);
-            });
+        if (format == NativeFormat::P4 && to.width >= 8 && to.height >= 8) {
+            for (uint32_t y = 0; y < to.height; y += 8) {
+                for (uint32_t x = 0; x < to.width; x += 8, in += 32) {
+                    convert_nibbles(in, to.out + (to.morton->x[x] | to.morton->y[y]) / 2);
+                }
+            }
+        } else if (format == NativeFormat::P4) {
+            std::memset(to.out, 0, (to.width * to.height + 1) / 2);
+            for (uint32_t y = 0; y < to.height; y++) {
+                for (uint32_t x = 0; x < to.width; x++) {
+                    const uint32_t i = y % 8 * 8 + x % 8, block = y / 8 * blocks(to.width, 8) + x / 8;
+                    const uint32_t v = in[block * 32 + i / 2] >> (i % 2 == 0 ? 4 : 0) & 15;
+                    const uint32_t at = to.morton->x[x] | to.morton->y[y];
+                    to.out[at / 2] = uint8_t(at % 2 == 0 ? (to.out[at / 2] & 0xF0) | v : (to.out[at / 2] & 0x0F) | v << 4);
+                }
+            }
         } else {
-            run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) {
-                const uint32_t v = b[i / 2] >> (i % 2 == 0 ? 4 : 0) & 15;
-                out[place(x, y)] = uint8_t(format == NativeFormat::P8 ? v : v * 17);
-            });
+            convert_blocks<uint8_t, 8, 8>(in, 32, to, [gray = format != NativeFormat::P8](const uint8_t* b, uint8_t* t) { widen_nibbles(b, t, gray); });
         }
         break;
     case I8:
     case C8:
-        run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) { out[place(x, y)] = b[i]; });
+        convert_blocks<uint8_t, 8, 4>(in, 32, to, [](const uint8_t* b, uint8_t* t) { copy_row<32>(t, b); });
         break;
     case IA4:
-        run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) {
-            put<uint16_t>(out, place(x, y), (b[i] & 15u) * 17 | (b[i] >> 4) * 17u << 8);
+        convert_blocks<uint16_t, 8, 4>(in, 32, to, [](const uint8_t* b, uint16_t* t) {
+            for (uint32_t i = 0; i < 32; i++) {
+                t[i] = uint16_t((b[i] & 15u) * 17 | (b[i] >> 4) * 17u << 8);
+            }
         });
         break;
     case IA8:
-        run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) { put<uint16_t>(out, place(x, y), half(b + 2 * i)); });
-        break;
     case RGB565:
-        run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) { put<uint16_t>(out, place(x, y), half(b + 2 * i)); });
+        convert_blocks<uint16_t, 4, 4>(in, 32, to, [](const uint8_t* b, uint16_t* t) {
+            for (uint32_t i = 0; i < 16; i++) {
+                t[i] = half(b + 2 * i);
+            }
+        });
         break;
     case RGB5A3:
         if (format == NativeFormat::U1U5U5U5) {
-            run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) {
-                const uint32_t v = half(b + 2 * i);
-                const auto wider = [](uint32_t c) { return c << 1 | c >> 3; };  // from 4 bits to 5
-                put<uint16_t>(out, place(x, y), v & 0x8000 ? v :
-                              (v & 0x7000 ? 0x8000 : 0) | wider(v >> 8 & 15) << 10 | wider(v >> 4 & 15) << 5 | wider(v & 15));
+            convert_blocks<uint16_t, 4, 4>(in, 32, to, [](const uint8_t* b, uint16_t* t) {
+                for (uint32_t i = 0; i < 16; i++) {
+                    const uint32_t v = half(b + 2 * i);
+                    const auto wider = [](uint32_t c) { return c << 1 | c >> 3; };  // from 4 bits to 5
+                    t[i] = uint16_t(v & 0x8000 ? v : (v & 0x7000 ? 0x8000 : 0) | wider(v >> 8 & 15) << 10 | wider(v >> 4 & 15) << 5 | wider(v & 15));
+                }
             });
         } else {
-            run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) {
-                put<uint32_t>(out, place(x, y), from_rgb5a3(half(b + 2 * i)));
+            convert_blocks<uint32_t, 4, 4>(in, 32, to, [](const uint8_t* b, uint32_t* t) {
+                for (uint32_t i = 0; i < 16; i++) {
+                    t[i] = from_rgb5a3(half(b + 2 * i));
+                }
             });
         }
         break;
     case C14X2:
-        run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) {
-            put<uint32_t>(out, place(x, y), colors[half(b + 2 * i) & 0x3FFF]);
+        convert_blocks<uint32_t, 4, 4>(in, 32, to, [colors](const uint8_t* b, uint32_t* t) {
+            for (uint32_t i = 0; i < 16; i++) {
+                t[i] = colors[half(b + 2 * i) & 0x3FFF];
+            }
         });
         break;
     default:  // RGBA8: AR AR ..., then GB GB ...
-        run([&](uint32_t x, uint32_t y, const uint8_t* b, uint32_t i) {
-            put<uint32_t>(out, place(x, y), rgba(b[2 * i + 1], b[32 + 2 * i], b[33 + 2 * i], b[2 * i]));
+        convert_blocks<uint32_t, 4, 4>(in, 64, to, [](const uint8_t* b, uint32_t* t) {
+            const uint8x16x2_t ar = vld2q_u8(b), gb = vld2q_u8(b + 32);
+            vst4q_u8(reinterpret_cast<uint8_t*>(t), (uint8x16x4_t{ar.val[1], gb.val[0], gb.val[1], ar.val[0]}));
         });
         break;
     }
@@ -393,12 +537,9 @@ bool convert_texture(const TextureSource& s, const PaletteSource& palette, const
             black |= convert_cmpr_level(in, width, height, keepTransparency, out);
         } else if (layout.swizzled) {
             const MortonTable morton(width, height);
-            convert_level(s, colors.data(), layout.format, in, width, height,
-                          [&](uint32_t x, uint32_t y) { return morton.x[x] | morton.y[y]; }, out);
+            convert_level(s.format, colors.data(), layout.format, in, {out, width, height, 0, &morton});
         } else {
-            const uint32_t stride = linear_stride(width);
-            convert_level(s, colors.data(), layout.format, in, width, height,
-                          [&](uint32_t x, uint32_t y) { return y * stride + x; }, out);
+            convert_level(s.format, colors.data(), layout.format, in, {out, width, height, linear_stride(width), nullptr});
         }
         in += blocks(width, b.width) * blocks(height, b.height) * b.bytes;
         out += level_bytes(layout, width, height);

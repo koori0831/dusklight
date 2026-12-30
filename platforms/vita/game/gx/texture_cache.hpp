@@ -29,4 +29,7 @@ struct TextureCounts {
 };
 TextureCounts take_texture_counts() noexcept;
 
+/** 8x8 white texels. */
+SceGxmTexture white_texture() noexcept;
+
 }  // namespace vita::gx
