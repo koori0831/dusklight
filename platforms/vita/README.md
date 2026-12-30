@@ -138,6 +138,8 @@ itself. The log of the time before is kept as `dusklight_last.log`.
 
 A file `tour.txt` makes the game visit places by itself, to compare two builds at the same spots.
 `game/system/tour.cpp` describes the format. It can also make a fast console, or an emulator, slower.
+A line such as `20 gpu 2` leaves out a part of what the GPU does for the world (`include/vita/gpu_trial.hpp`), and the log
+then has a report for each of these trials: what the picture gains without textures, without blending and so on.
 
 A build with `-DVITA_SAMPLER=ON` looks at the game and the drawing thread every 4 ms and writes where they are
 to `profile.bin`. `tools/profile.py` turns it into a list of functions, with the ELF file of the same
@@ -155,7 +157,7 @@ It has to come from a build with the same options for the compiler: `-Wcoverage-
 With `-DVITA_CAPTURE=ON` the game writes every 300th frame to `ux0:data/dusklight_vita/frames`, or every
 n-th with the number n in the file `period` there. `tools/framereplay/framereplay.py` draws such a file on a
 PC. This works in an emulator without a shader compiler, too. A captured frame holds game data: keep it to
-yourself.
+yourself. What a frame takes from earlier ones, such as the mini map, is there with `--before` and their files.
 
 Known gap: the range adjustment of the fog is left out.
 

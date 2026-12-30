@@ -25,6 +25,8 @@
 #include "texture_cache.hpp"
 #include "work_clock.hpp"
 
+#include <vita/gpu_trial.hpp>
+
 namespace vita::gx {
 namespace {
 
@@ -51,6 +53,8 @@ struct Report {
     DrawCounts counts;
 };
 Report s_report;
+std::atomic<uint32_t> s_nextTrial{gpu_trial::Everything};
+uint32_t s_trial = gpu_trial::Everything;
 
 void write_report(uint64_t now) {
     const auto each = [frames = float(s_report.frames)](auto value) { return float(value) / frames; };
@@ -148,7 +152,26 @@ void start() {
     s_ready = start_device();
 }
 
+/** Every trial gets a report of its own. */
+void change_trial() {
+    const uint32_t trial = s_nextTrial.load(std::memory_order_relaxed);
+    if (trial == s_trial) {
+        return;
+    }
+    if (s_report.frames != 0) {
+        const uint64_t now = sceKernelGetProcessTimeWide();
+        write_report(now);
+        s_report = {};
+        s_report.start = s_report.last = now;
+    }
+    s_trial = trial;
+    constexpr std::array<const char*, gpu_trial::Trials> Names = {"everything", "no pixels", "small textures", "a quarter of the pixels", "no blending",
+                                                                  "no alpha test", "depth in tiles", "no copy of the picture"};
+    Log.info("GPU trial: {}", Names[trial]);
+}
+
 void first_job() {
+    change_trial();
     start_measuring(frame_number());
     start_frame();
     age_textures();
@@ -194,8 +217,14 @@ void end_frame() {
 
 uint32_t pictures_begun() noexcept { return s_pictures; }
 
+uint32_t trial() noexcept { return s_trial; }
+
 void add_idle_time(uint64_t time) noexcept {
     s_idle.fetch_add(uint32_t(time), std::memory_order_relaxed);
 }
 
 }  // namespace vita::gx
+
+void vita::gpu_trial::set(uint32_t trial) noexcept {
+    gx::s_nextTrial.store(trial < Trials ? trial : Everything, std::memory_order_relaxed);
+}

@@ -151,6 +151,13 @@ class Replay:
         self.buffers = glGenBuffers(2)
         self.samplers = glGenSamplers(8)
 
+    def start_frame(self):
+        """Every frame brings its own data and shaders, but not what an earlier one has drawn."""
+        for texture in self.textures.values():
+            glDeleteTextures(1, [texture])
+        self.memory, self.textures, self.texts, self.programs = {}, {}, {}, {}
+        self.draws = 0
+
     def surface(self, address, width, height):
         found = self.surfaces.get(address)
         if found is None or found.size != (width, height):
@@ -371,6 +378,7 @@ def main():
     parser.add_argument("--until", type=int, help="the last draw")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--show", type=int, help="prints everything about a draw")
+    parser.add_argument("--before", nargs="+", default=[], help="frames to draw first: what they leave in their targets stays, like the mini map")
     parser.add_argument("--targets", help="folder for the pictures of all targets and copies")
     args = parser.parse_args()
 
@@ -382,8 +390,10 @@ def main():
     assert window, "no OpenGL 4.1"
     glfw.make_context_current(window)
     replay = Replay(args)
-    for tag, record in records(args.frame):
-        getattr(replay, tag)(record)
+    for frame in (*args.before, args.frame):
+        replay.start_frame()
+        for tag, record in records(frame):
+            getattr(replay, tag)(record)
     assert glGetError() == 0
     # A frame ends with the picture for the screen.
     print("%d draws, %d targets, %d textures, %d pairs of programs" % (replay.draws, len(replay.surfaces), len(replay.textures), len(replay.programs)))

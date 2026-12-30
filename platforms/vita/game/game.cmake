@@ -209,6 +209,11 @@ endif ()
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")  # 365 MiB of main memory
 vita_create_self(dusklight_eboot.bin dusklight_vita UNSAFE)
+# Which build a log is from.
+execute_process(COMMAND git describe --always --dirty --exclude=* WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE VITA_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/system/main.cpp PROPERTIES COMPILE_DEFINITIONS "VITA_COMMIT=\"${VITA_COMMIT}\"")
+
 set(VITA_SHADER_LIST "" CACHE FILEPATH "The shaders.list of consoles that played before, so that this one knows early what to compile")
 set(VITA_PACKAGE_FILES FILE ${CMAKE_CURRENT_LIST_DIR}/../sceneviewer/sce_sys/icon0.png sce_sys/icon0.png)
 if (VITA_SHADER_LIST)

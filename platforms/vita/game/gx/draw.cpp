@@ -32,6 +32,8 @@
 #include "vertex_decode.hpp"
 #include "work_clock.hpp"
 
+#include <vita/gpu_trial.hpp>
+
 namespace vita::gx {
 
 struct BoundUniform {
@@ -458,7 +460,15 @@ bool set_up(bool wide) {
     if (!find_all(wide, found)) {
         return false;
     }
-    const auto& [textures, foundVertex, foundFragment, blend, program] = found;
+    auto& [textures, foundVertex, foundFragment, blend, program] = found;
+    if (const uint32_t trial = world_trial(); trial != gpu_trial::Everything) {
+        if ((trial == gpu_trial::NoBlending && !blend.replaces()) || (trial == gpu_trial::NoAlphaTest && needs_alpha_test())) {
+            return false;
+        }
+        if (trial == gpu_trial::SmallTextures) {
+            textures.fill(white_texture());
+        }
+    }
     VertexShader& vertex = *foundVertex;
     FragmentShader& fragment = *foundFragment;
     const bool writesDepth = g_gxState.depthCompare && g_gxState.depthUpdate;

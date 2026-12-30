@@ -250,7 +250,7 @@ int game_thread(SceSize, void*) {
     vita::pace::load();
     vita::start_watcher();
     vita::measure_memory();
-    DuskLog.info("The game starts");
+    DuskLog.info("The game starts, build {}", VITA_COMMIT);
     dusk::game_clock::initialize();
     while (dusk::IsRunning) {
         aurora_update();

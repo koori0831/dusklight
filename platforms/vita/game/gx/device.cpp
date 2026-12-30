@@ -28,6 +28,7 @@
 #include "shader_cache.hpp"
 #include "work_clock.hpp"
 
+#include <vita/gpu_trial.hpp>
 #include <vita/pace.hpp>
 
 extern "C" void sceGxmDepthStencilSurfaceSetBackgroundMask(SceGxmDepthStencilSurface* surface, SceBool mask);  // the SDK only has its stub
@@ -323,6 +324,8 @@ uint32_t depth_pixels(uint32_t width, uint32_t height) {
     return ((width + TileSize - 1) & ~(TileSize - 1)) * ((height + TileSize - 1) & ~(TileSize - 1));
 }
 
+bool depth_in_tiles() { return trial() == gpu_trial::TiledDepth; }
+
 bool begin_scene(Target& target, bool withDepth) {
     const SceGxmRenderTarget* renderTarget = render_target(target.width, target.height);
     if (renderTarget == nullptr ||
@@ -335,7 +338,8 @@ bool begin_scene(Target& target, bool withDepth) {
     if (withDepth) {
         const uint32_t stride = (target.width + TileSize - 1) & ~(TileSize - 1);
         if (!check(sceGxmDepthStencilSurfaceInit(&target.depthSurface, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32M_S8,
-                                                 SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, stride, target.depth, target.stencil),
+                                                 depth_in_tiles() ? SCE_GXM_DEPTH_STENCIL_SURFACE_TILED : SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, stride,
+                                                 target.depth, target.stencil),
                    "sceGxmDepthStencilSurfaceInit")) {
             return false;
         }
@@ -516,8 +520,9 @@ void copy_target(Target& source, const ClipRect& rect, GpuTexture& result, const
 
     SceGxmTexture texture;
     if (copy.fromDepth) {
-        if (!check(sceGxmTextureInitLinearStrided(&texture, source.depth, SCE_GXM_TEXTURE_FORMAT_F32M_R, source.width, source.height,
-                                                  ((source.width + TileSize - 1) & ~(TileSize - 1)) * 4),
+        if (!check(depth_in_tiles() ? sceGxmTextureInitTiled(&texture, source.depth, SCE_GXM_TEXTURE_FORMAT_F32M_R, source.width, source.height, 1) :
+                                      sceGxmTextureInitLinearStrided(&texture, source.depth, SCE_GXM_TEXTURE_FORMAT_F32M_R, source.width, source.height,
+                                                                     ((source.width + TileSize - 1) & ~(TileSize - 1)) * 4),
                    "texture of a depth")) {
             return;
         }
@@ -704,6 +709,7 @@ std::optional<float> even_alpha() noexcept { return s_target->alpha; }
 uint32_t scene_number() noexcept { return s_scene; }
 bool in_scene() noexcept { return s_inScene; }
 bool view_changed() noexcept { return s_viewDirty; }
+uint32_t world_trial() noexcept { return s_firstScene && s_target == &s_screen && !s_inTextureScene ? trial() : uint32_t(gpu_trial::Everything); }
 bool is_backdrop() noexcept { return s_backdrop; }
 
 void start_frame() noexcept {
@@ -789,22 +795,28 @@ void apply_view() noexcept {
         return;
     }
     const Target& target = *s_target;
+    Viewport viewport = s_viewport;
+    ClipRect scissor = s_scissor;
+    if (world_trial() == gpu_trial::QuarterPixels) {
+        viewport = {viewport.left / 2, viewport.top / 2, viewport.width / 2, viewport.height / 2, viewport.znear, viewport.zfar};
+        scissor = {scissor.x / 2, scissor.y / 2, scissor.width / 2, scissor.height / 2};
+    }
     const auto limit = [](float value, uint32_t most) { return std::clamp(int32_t(value), 0, int32_t(most)); };
     // The GameCube clips at the edges of the viewport, GXM does not.
-    const int32_t left = std::max(limit(float(s_scissor.x), target.width), limit(s_viewport.left + 0.5f, target.width));
-    const int32_t top = std::max(limit(float(s_scissor.y), target.height), limit(s_viewport.top + 0.5f, target.height));
-    const int32_t right = std::min(limit(float(s_scissor.x + s_scissor.width), target.width),
-                                   limit(s_viewport.left + s_viewport.width + 0.5f, target.width));
-    const int32_t bottom = std::min(limit(float(s_scissor.y + s_scissor.height), target.height),
-                                    limit(s_viewport.top + s_viewport.height + 0.5f, target.height));
-    const float nearest = s_backdrop ? 1 : s_viewport.znear, farthest = s_backdrop ? 1 : s_viewport.zfar;
-    capture_view(s_viewport.left, s_viewport.top, s_viewport.width, s_viewport.height, nearest, farthest,
+    const int32_t left = std::max(limit(float(scissor.x), target.width), limit(viewport.left + 0.5f, target.width));
+    const int32_t top = std::max(limit(float(scissor.y), target.height), limit(viewport.top + 0.5f, target.height));
+    const int32_t right = std::min(limit(float(scissor.x + scissor.width), target.width),
+                                   limit(viewport.left + viewport.width + 0.5f, target.width));
+    const int32_t bottom = std::min(limit(float(scissor.y + scissor.height), target.height),
+                                    limit(viewport.top + viewport.height + 0.5f, target.height));
+    const float nearest = s_backdrop ? 1 : viewport.znear, farthest = s_backdrop ? 1 : viewport.zfar;
+    capture_view(viewport.left, viewport.top, viewport.width, viewport.height, nearest, farthest,
                  {left, top, right - left, bottom - top});
 
     // Whole tiles are cut by the region of the GPU, and the rest by a mask.
     constexpr int32_t Tile = TileSize;
     const auto aligned = [](int32_t edge, uint32_t end) { return edge % Tile == 0 || edge == int32_t(end); };
-    const bool empty = right <= left || bottom <= top;
+    const bool empty = right <= left || bottom <= top || world_trial() == gpu_trial::NoPixels;
     const bool exact = empty || (aligned(left, target.width) && aligned(top, target.height) && aligned(right, target.width) &&
                                  aligned(bottom, target.height));
     if (exact && s_masked) {
@@ -823,9 +835,9 @@ void apply_view() noexcept {
             draw_mask(target, &rect);
         }
     }
-    const float width = s_viewport.width / 2, height = s_viewport.height / 2;
+    const float width = viewport.width / 2, height = viewport.height / 2;
     const float range = (farthest - nearest) / 2;
-    sceGxmSetViewport(s_context, s_viewport.left + width, width, s_viewport.top + height, -height, nearest + range, range);
+    sceGxmSetViewport(s_context, viewport.left + width, width, viewport.top + height, -height, nearest + range, range);
     s_viewDirty = false;
 }
 
@@ -849,7 +861,7 @@ void let_copy_wait() noexcept { s_copyMayWait = true; }
 
 void use_copy(GpuTexture& texture) noexcept {
     texture.lastUse = s_frame;
-    if (!texture.waiting) {
+    if (!texture.waiting || trial() == gpu_trial::NoCopy) {
         return;
     }
     const WaitingCopy copy = *std::exchange(texture.waiting, std::nullopt);

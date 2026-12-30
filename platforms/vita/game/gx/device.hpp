@@ -74,6 +74,9 @@ uint32_t scene_number() noexcept;
 
 bool in_scene() noexcept;
 
+/** Which gpu_trial::Trial counts for the current scene. They are only about that of the world. */
+uint32_t world_trial() noexcept;
+
 /** True if viewport or scissor wait for apply_view. */
 bool view_changed() noexcept;
 
