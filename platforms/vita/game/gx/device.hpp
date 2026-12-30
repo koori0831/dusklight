@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "gfx/recording.hpp"
@@ -109,7 +110,7 @@ std::shared_ptr<GpuTexture> create_render_texture(uint32_t width, uint32_t heigh
 struct QuadProgram {
     SceGxmFragmentProgram* program = nullptr;
     const SceGxmProgramParameter* numbers = nullptr;
-    std::string_view body;
+    std::string body;
     SceGxmBlendInfo blend{};
     bool blends = false;
 };
@@ -129,6 +130,12 @@ void cover_target(const QuadProgram& program, std::span<const SceGxmTexture> tex
 
 /** What the current target shows so far, as a texture. Ends its scene. */
 SceGxmTexture target_picture() noexcept;
+
+/**
+ * The picture so far, from target_picture(), stays as it is, and what follows becomes a new one. The next draw has to
+ * cover all of it. The GPU then does not have to read what the scenes before have left in the memory.
+ */
+bool replace_picture() noexcept;
 
 /** The next scene of the screen is the last one that needs the depth, unless GXPeekZ does. */
 void keep_depth_only_if_asked() noexcept;

@@ -1571,6 +1571,17 @@ void mDoGph_gInf_c::bloom_c::draw2() {
         GXEnd();
     };
 
+#if TARGET_VITA
+    // The same steps, but not through GX: seven small pictures instead of twenty scenes of the GPU, and the tint
+    // without two more passes over the whole picture.
+    const f32 radius = mBlureSize * ((448.0f / height) / 6400.0f);
+    vita::draw_bloom({mPoint / 255.0f, radius, getInvScale(), mBlureRatio * 16 / 255.0f,
+                      0.25f * dusk::getSettings().game.bloomMultiplier.getValue(), mBlendColor, mMode == 1, mMonoColor, enabled});
+    GXSetTevSwapModeTable(GX_TEV_SWAP1, GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA);
+    GXSetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);
+    return;
+#endif
+
     if (mMonoColor.a != 0) {
         GXSetNumTevStages(1);
         GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
@@ -1583,18 +1594,6 @@ void mDoGph_gInf_c::bloom_c::draw2() {
         GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_OR);
         divQuad(0);
     }
-
-#if TARGET_VITA
-    // The same steps, but not through GX: seven small pictures instead of twenty scenes of the GPU.
-    if (enabled) {
-        const f32 radius = mBlureSize * ((448.0f / height) / 6400.0f);
-        vita::draw_bloom({mPoint / 255.0f, radius, getInvScale(), mBlureRatio * 16 / 255.0f,
-                          0.25f * dusk::getSettings().game.bloomMultiplier.getValue(), mBlendColor, mMode == 1});
-        GXSetTevSwapModeTable(GX_TEV_SWAP1, GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA);
-        GXSetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);
-    }
-    return;
-#endif
 
     if (enabled) {
         GXCreateFrameBuffer(divRects[2].x + divRects[2].w, divRects[1].y + divRects[1].h);

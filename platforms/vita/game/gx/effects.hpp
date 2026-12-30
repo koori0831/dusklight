@@ -9,7 +9,8 @@ struct BloomSettings {
     float threshold, radiusX, radiusY, gain;
     float add[4];  // of the glow with half, a quarter... of the size of the first one
     float color[3], keep;
-    uint32_t screen;
+    float tint[4];  // the last one says how much of it
+    uint32_t screen, glows;
 };
 
 /** Compiles the programs, rather at the start than in the middle of the game. */

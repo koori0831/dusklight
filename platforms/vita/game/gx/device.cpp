@@ -58,6 +58,7 @@ GpuPool s_textures("textures", PoolBlockBytes);
 // Frames
 
 std::array<GpuBlock, DisplayBuffers> s_display;
+GpuBlock s_spare;  // see replace_picture
 std::array<SceGxmSyncObject*, DisplayBuffers> s_sync{};
 uint32_t s_back = 0, s_front = 0;
 uint32_t s_frame = 0;
@@ -657,6 +658,9 @@ bool start_device() noexcept {
         }
         std::memset(s_display[i].base, 0, s_display[i].size);
     }
+    if (!allocate_block(s_spare, "display", Placement::VideoMemory, ScreenWidth * ScreenHeight * 4, true)) {
+        return false;
+    }
     if (!create_context() || !create_patcher()) {
         return false;
     }
@@ -871,9 +875,8 @@ void use_copy(GpuTexture& texture) noexcept {
         end_scene();
     } else if (program.fromDepth) {
         return;  // that depth is gone
-    } else {
-        source.pixels = copy.pixels;  // the picture that is on the display now
     }
+    source.pixels = copy.pixels;  // of an earlier frame, or of this one from before replace_picture
     copy_target(source, copy.rect, texture, program);
 }
 
@@ -947,6 +950,15 @@ SceGxmTexture target_picture() noexcept {
     ensure_scene();  // it may be that the target is only cleared
     end_scene();
     return picture_of(*s_target);
+}
+
+bool replace_picture() noexcept {
+    if (s_inScene || s_target != &s_screen) {
+        return false;
+    }
+    std::swap(s_display[s_back], s_spare);
+    s_screen.pixels = s_display[s_back].base;
+    return ensure_scene();
 }
 
 void keep_depth_only_if_asked() noexcept {

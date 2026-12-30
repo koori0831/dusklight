@@ -1,5 +1,5 @@
 #pragma once
-/** What the game can ask of the renderer of the Vita beyond GX: the glow around bright places, and savings. */
+/** What the game can ask of the renderer of the Vita beyond GX: the light and the tint of the whole picture, and savings. */
 #include <dolphin/gx.h>
 
 namespace vita {
@@ -12,9 +12,11 @@ struct Bloom {
     float spread;       // how much of each wider glow goes into the next narrower one
     GXColor color;      // of the glow. The alpha is what stays of the picture
     bool screen;        // less glow where the picture is bright already
+    GXColor tint;       // for the picture without its colors. The alpha says how much of it there is
+    bool glows;         // false: only the tint
 };
 
-/** Adds the glow to the picture so far. */
+/** Tints the picture so far, and adds the glow of its bright places. */
 void draw_bloom(const Bloom& bloom);
 
 /**
