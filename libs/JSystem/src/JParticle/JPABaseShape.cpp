@@ -512,11 +512,62 @@ static projectionFunc p_prj[3] = {
 };
 
 #if TARGET_VITA
+/**
+ * False for a particle with a projected texture that is not on the screen, or that shows the picture itself and is too
+ * small to be seen. One that shows the picture makes the GPU stop in the middle of it and copy it, so that a shimmer
+ * far away or behind the camera would cost as much as one in front of it.
+ */
+static bool shows_projected(const JPAEmitterWorkData* work, const Mtx posMtx) {
+    constexpr f32 Corner = 50, Margin = 0.05f, Smallest = 10;  // the largest number in jpa_pos, of the screen, in pixels
+    constexpr f32 Width = 960, Height = 544;
+    const Mtx& prj = work->mPrjMtx;  // to 0..1 across the screen
+    f32 spread[3];
+    for (int i = 0; i < 3; i++) {
+        spread[i] = Corner * (std::abs(posMtx[i][0]) + std::abs(posMtx[i][1]) + std::abs(posMtx[i][2]));
+    }
+    struct Range {
+        f32 middle, spread;
+    };
+    // Of row + factor * the divisor
+    const auto range = [&](int row, f32 factor) {
+        Range result{prj[row][3] + factor * prj[2][3], 0};
+        for (int i = 0; i < 3; i++) {
+            const f32 weight = prj[row][i] + factor * prj[2][i];
+            result.middle += weight * posMtx[i][3];
+            result.spread += std::abs(weight) * spread[i];
+        }
+        return result;
+    };
+    const Range divisor = range(2, 0);
+    if (divisor.middle + divisor.spread <= 0) {
+        return false;
+    }
+    for (int row = 0; row < 2; row++) {
+        const Range low = range(row, Margin), high = range(row, -1 - Margin);
+        if (low.middle + low.spread < 0 || high.middle - high.spread > 0) {
+            return false;
+        }
+    }
+    const f32 nearest = divisor.middle - divisor.spread;
+    const auto side = [&](int axis, f32 pixels) {
+        const f32* const row = posMtx[axis];
+        return 2 * Corner * std::sqrt(row[0] * row[0] + row[1] * row[1] + row[2] * row[2]) * std::abs(prj[axis][axis]) * pixels;
+    };
+    if (nearest <= 0 || side(0, Width) >= Smallest * nearest || side(1, Height) >= Smallest * nearest) {
+        return true;
+    }
+    const u16 texture = work->mpRes->getTexIdx(work->mpRes->getBsp()->getTexIdx());
+    return strcmp(work->mpResMgr->pTexAry[texture]->getName(), "dummy") != 0;  // see swapTexture in d_particle.cpp
+}
+
 static void submit_particle_quad(
     JPAEmitterWorkData* work, ParticleDrawCtx* ctx, const Mtx posMtx, const u8* dl, u32 dlSize) {
     if (ctx->batches != nullptr) {
         ctx->added = &ctx->batches->add();
         MTXCopy(posMtx, ctx->added->matrix);
+        return;
+    }
+    if (work->mPrjType != 0 && !shows_projected(work, posMtx)) {
         return;
     }
 
