@@ -25,6 +25,7 @@
 #include "particles.hpp"
 #include "mesh.hpp"
 #include "registers.hpp"
+#include "shadows.hpp"
 #include "stored_list.hpp"
 #include "texture_cache.hpp"
 #include "work_clock.hpp"
@@ -261,6 +262,22 @@ void readAurora(ByteReader& reader) noexcept {
         call.corners = reader.take(call.cornerCount * sizeof(ParticleBatch::Corner)).data();
         call.particles = reader.take(call.count * call.particleBytes).data();
         draw_particles(call);
+        break;
+    }
+    case ShadowPictureCommand:
+        if (const uint8_t number = reader.read<uint8_t>(); number != 0xFF) {
+            start_shadow_picture(number);
+        } else {
+            end_shadow_picture();
+        }
+        break;
+    case ShadowGroundCommand: {
+        ShadowGround ground{};
+        ground.number = reader.read<uint32_t>();
+        ground.vertexCount = reader.read<uint32_t>();
+        ground.toPicture = reader.take(8 * sizeof(float)).data();
+        ground.vertices = reader.take(ground.vertexCount * sizeof(Vec)).data();
+        draw_shadow_ground(ground);
         break;
     }
     case PrepareCommand:

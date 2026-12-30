@@ -28,6 +28,8 @@ constexpr uint16_t ParticlesCommand = 0x7F0A;
 enum class PrepareStep : uint8_t { End, Begin, WithoutLastStage };
 constexpr uint16_t PrepareCommand = 0x7F0B;   // u8: PrepareStep
 constexpr uint16_t CallCommand = 0x7F0C;      // u32: address, u32: size of commands that stay there until they are read
+constexpr uint16_t ShadowPictureCommand = 0x7F0D; // u8: number of the shadow whose picture follows, or 0xFF
+constexpr uint16_t ShadowGroundCommand = 0x7F0E;  // u32: number, u32: count, two rows of a matrix, and each Vec, see shadows.hpp
 
 void start_drawing_thread();
 

@@ -28,6 +28,10 @@
 
 #include <typeindex>
 
+#if TARGET_VITA
+#include <vita/shadows.hpp>
+#endif
+
 static const void* getInterpKey(const void* base, int idx) {
     return reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(base) ^ idx);
 }
@@ -1120,6 +1124,10 @@ void dDlst_shadowReal_c::imageDraw(Mtx param_0) {
     }
 }
 
+#if TARGET_VITA
+static u32 l_shadowNumber;  // of the one that is drawn, in the order of the list
+#endif
+
 void dDlst_shadowReal_c::draw() {
     static GXColor l_color = {0, 0, 0, 64};
     l_color.a = field_0x1;
@@ -1143,7 +1151,12 @@ void dDlst_shadowReal_c::draw() {
     {
         GXLoadTexMtxImm(mReceiverProjMtx, GX_TEXMTX0, GX_MTX3x4);
     }
+#if TARGET_VITA
+    vita::draw_shadow_ground(l_shadowNumber, have_view_mtx && have_recv_proj_mtx ? recv_proj_mtx : mReceiverProjMtx,
+                             mShadowRealPoly.getTri()->mPos, mShadowRealPoly.mCount * 3);
+#else
     mShadowRealPoly.draw();
+#endif
 }
 
 static int psdRealCallBack(cBgS_ShdwDraw* param_0, cBgD_Vtx_t* param_1, int param_2,
@@ -1588,6 +1601,9 @@ void dDlst_shadowControl_c::imageDraw(Mtx param_0) {
 #ifdef TARGET_PC
     bool needsRestore = false;
 #endif
+#if TARGET_VITA
+    u32 number = 0;
+#endif
     for (; shadowReal; shadowReal = shadowReal->getZsortNext()) {
         if (shadowReal->isUse()) {
             if (chan == 0) {
@@ -1606,6 +1622,9 @@ void dDlst_shadowControl_c::imageDraw(Mtx param_0) {
                 GXSetColorUpdate(GX_DISABLE);
                 GXSetAlphaUpdate(GX_ENABLE);
             }
+#if TARGET_VITA
+            vita::start_shadow_picture(number++);
+#endif
             shadowReal->imageDraw(param_0);
             chan = (chan + 1) % 4;
             if (chan == 0) {
@@ -1618,6 +1637,9 @@ void dDlst_shadowControl_c::imageDraw(Mtx param_0) {
             }
         }
     }
+#if TARGET_VITA
+    vita::end_shadow_picture();
+#endif
     if (chan) {
         GXSetTexCopySrc(0, 0, r26, r26);
         GXSetTexCopyDst(r27, r27, GX_TF_RGB5A3, GX_TRUE);
@@ -1671,6 +1693,9 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
     GXSetTevColor(GX_TEVREG2, g_whiteColor);
 
     dDlst_shadowReal_c* real = field_0x4;
+#if TARGET_VITA
+    l_shadowNumber = 0;
+#endif
     for (int i2 = 0, i3 = 0; real != NULL; real = real->getZsortNext()) {
         if (real->isUse()) {
             if (i2 == 0) {
@@ -1683,6 +1708,9 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
             GXSetTevSwapModeTable(GX_TEV_SWAP0, GX_CH_RED, GX_CH_GREEN, GX_CH_BLUE,
                                   l_tevColorChan[i2]);
             real->draw();
+#if TARGET_VITA
+            l_shadowNumber++;
+#endif
             i2 = (i2 + 1) % 4;
         }
     }

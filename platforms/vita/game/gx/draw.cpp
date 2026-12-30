@@ -27,6 +27,7 @@
 #include "registers.hpp"
 #include "shader_cache.hpp"
 #include "shader_list.hpp"
+#include "shadows.hpp"
 #include "texture_cache.hpp"
 #include "triangles.hpp"
 #include "vertex_decode.hpp"
@@ -775,13 +776,6 @@ void prepare_shape(Shape& shape, const ShapeList& list) {
     s_counts.prepared += find_mesh(shape, list, s_state, found.vertex->layout, false).isNew;
 }
 
-/** Position and matrix, and neither light nor textures. */
-bool has_only_places(const VertexLayout& layout) {
-    constexpr uint8_t Position = 0, Matrices = 14;  // the names of the fields, see AttributeNames
-    return std::all_of(layout.fields.begin(), layout.fields.begin() + layout.count,
-                       [](const VertexField& field) { return field.name == Position || field.name == Matrices; });
-}
-
 }  // namespace
 
 void start_preparing() noexcept {
@@ -816,6 +810,7 @@ void draw(const DrawCall& call) noexcept {
     const Working working(Work::Vertices);
     prepare_decoder(call.format);
     s_counts.vertices += call.vertexCount;
+    add_everything_to_shadow();
     if (wide) {
         draw_wide(call);
     } else if (uint8_t* const memory = add_vertices(call.vertexCount)) {
@@ -847,6 +842,7 @@ bool draw_shape(const ShapeList& list) noexcept {
     if (mesh == nullptr) {
         return comesLater;
     }
+    add_to_shadow(mesh->boxes);
     flush_draws();
     if (s_batch.drawable) {
         sceGxmSetVertexStream(context(), 0, mesh->vertices);

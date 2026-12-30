@@ -214,8 +214,17 @@ void build(Mesh& mesh, const Shape& shape, const ShapeList& list, const DrawStat
     }
     VertexDecoder decoder;
     decoder.prepare(shape.format, state, mesh.source.layout);
-    decoder.decode(vertices.data(), shape.vertexSize, mesh.vertexCount, memory);
-    uint8_t* const end = memory + mesh.vertexCount * mesh.source.layout.stride;
+    const uint32_t vertexBytes = mesh.vertexCount * mesh.source.layout.stride;
+    if (has_only_places(mesh.source.layout)) {
+        static std::vector<uint8_t> places;  // the memory of the GPU is slow to read
+        places.resize(vertexBytes);
+        decoder.decode(vertices.data(), shape.vertexSize, mesh.vertexCount, places.data());
+        mesh.boxes = find_boxes(mesh.source.layout, places.data(), mesh.vertexCount);
+        std::memcpy(memory, places.data(), vertexBytes);
+    } else {
+        decoder.decode(vertices.data(), shape.vertexSize, mesh.vertexCount, memory);
+    }
+    uint8_t* const end = memory + vertexBytes;
     std::memcpy(end, indices.data(), indices.size() * sizeof(uint16_t));
     mesh.vertices = memory;
     mesh.indices = reinterpret_cast<const uint16_t*>(end);

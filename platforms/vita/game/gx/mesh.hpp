@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "draw_state.hpp"
+#include "shadows.hpp"
 #include "vertex_decode.hpp"
 
 namespace vita::gx {
@@ -27,6 +28,7 @@ struct Mesh {
     const uint8_t* vertices = nullptr;  // null if there was no memory
     const uint16_t* indices = nullptr;
     uint32_t vertexCount = 0, indexCount = 0;
+    std::vector<MatrixBox> boxes;  // only of those that can be in the picture of a shadow
 };
 
 struct Shape {
